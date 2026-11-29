@@ -152,6 +152,8 @@ pnpm run build
 node dist/cli.js check --base main --json
 ```
 
+Cloning the lean repo works as shown above. From an unpacked npm tarball there is no `pnpm-lock.yaml`, so run plain `pnpm install` (or `npm install`); `--frozen-lockfile` fails there with `ERR_PNPM_NO_LOCKFILE`.
+
 ### Updating an existing npm install
 
 To get the latest released version:

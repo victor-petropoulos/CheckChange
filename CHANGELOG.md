@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.11] - 2026-11-29
+
+### Fixed
+- `package.json` now publishes the repository URL in npm's canonical `git+https://...` form, so npm's trusted-publishing check can match the GitHub repo. No CLI behavior change.
+
+### Documentation
+- README "From source" now says what to do when installing from an unpacked npm tarball instead of a git clone: the tarball ships no lockfile, so use plain `pnpm install` (or npm); `pnpm install --frozen-lockfile` only works in a cloned repo.
+
 ## [0.5.10] - 2026-11-28
 
 ### Added

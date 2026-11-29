@@ -1,6 +1,6 @@
 {
   "name": "checkchange",
-  "version": "0.5.10",
+  "version": "0.5.11",
   "license": "MIT",
   "packageManager": "pnpm@11.17.0",
   "type": "module",
@@ -45,7 +45,7 @@
   "description": "Independent, deterministic evidence and verification layer for AI-assisted software development.",
   "repository": {
     "type": "git",
-    "url": "https://github.com/victor-petropoulos/CheckChange.git"
+    "url": "git+https://github.com/victor-petropoulos/CheckChange.git"
   },
   "homepage": "https://github.com/victor-petropoulos/CheckChange",
   "bugs": {
