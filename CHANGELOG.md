@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.10] - 2026-11-28
+
+### Added
+- `checkchange doctor` now announces the bundled `using-checkchange` skill file. Text output names the packaged `SKILL.md` and where to find it; `doctor --json` reports the same check as `present` or `absent`, with remediation when absent. Announce-only: the CLI does not install or sync the skill into an agent's skills directory. The README section "For AI agents (skill file)" explains where the file ships and how to copy it.
+
 ## [0.5.9] - 2026-11-28
 
 ### Changed

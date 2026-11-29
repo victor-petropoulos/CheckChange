@@ -117,6 +117,8 @@ npm install -g checkchange
 checkchange --help
 ```
 
+The bundled agent skill: see [For AI agents (skill file)](#for-ai-agents-skill-file) below.
+
 Or use it without installing globally:
 
 ```bash
@@ -128,6 +130,8 @@ npx checkchange check --base main --json
 ```bash
 pnpm add -g checkchange
 ```
+
+The bundled agent skill: see [For AI agents (skill file)](#for-ai-agents-skill-file) below.
 
 Or:
 
@@ -167,6 +171,23 @@ npm view checkchange version
 If you need a pinned version for reproducibility, use `checkchange@<version>`
 with the version you want (list available versions with
 `npm view checkchange versions`).
+
+### For AI agents (skill file)
+
+The npm tarball ships `.agents/skills/using-checkchange/SKILL.md` inside the
+installed package. npm does not install it into any agent's skills directory,
+and the CLI never writes to your agent config. `checkchange doctor` reports the
+exact path under the `agentSkill` probe (text output or `doctor --json`).
+
+Copying the file into your agent's skills directory is your call:
+
+```bash
+cp node_modules/checkchange/.agents/skills/using-checkchange/SKILL.md ~/.config/opencode/skills/using-checkchange/SKILL.md
+```
+
+Use `npm root -g` instead of `node_modules/checkchange` for a global install,
+or copy into `.agents/skills/using-checkchange/SKILL.md` in your repo. Create
+the destination directory first if it does not exist.
 
 ---
 

@@ -60,7 +60,7 @@ export interface DiagnosticLineageEntry {
 }
 
 // Self provenance; version mirrors package.json.
-export const evidenceProvenance = { tool: 'checkchange', version: '0.5.9' } as const;
+export const evidenceProvenance = { tool: 'checkchange', version: '0.5.10' } as const;
 
 function sha256Hex(content: string): string {
   return createHash('sha256').update(content).digest('hex');

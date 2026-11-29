@@ -67,6 +67,7 @@ Correct use of `checkchange check`: prevents hallucination, enforces WARN blocks
 - Exit codes: FAILED→1, SUCCESS+WARN→1, UNSUPPORTED+NOT_APPLICABLE→0.
 - Malformed artifact: analysisStatus=FAILED, gate=FAILED, completeness=INCOMPLETE.
 - Trace sidecar: `{command:"trace", correlationId, spans:[{stage,durationMs,status}]}`.
+- Doctor skill announcement: `checkchange doctor` (also `doctor --json`) reports the packaged `using-checkchange/SKILL.md` as `present` or `absent` with its path and reinstall remediation when absent. Announce-only: the CLI never installs or syncs skill files; copy it manually as described in the README "For AI agents (skill file)" section.
 
 # Implementation
 ```bash

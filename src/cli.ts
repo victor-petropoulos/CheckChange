@@ -9,6 +9,8 @@ import { FORMATS, format, type EvidenceOutputShape as FormatterOutputShape, type
 import { compareFromFiles } from './delta.js';
 import { resolveRunner, detectStack, createInstallPlan, promptApproval, executeInstallPlan, flushConfigUpdates, verifyInstall, type PrepareOptions, type DetectedStack, type InstallPlan, type PromptApprovalResult, type ExecuteResult, type InstallActionResult, type VerifyReport, type VerifyAnalyzer } from './providers/index.js';
 import * as path from 'node:path';
+import * as fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { formatHelpText, formatHelpJson, formatVersion } from './help.js';
 import { probeDotnetSdk } from './complexity-providers/csharpDescriptorProvider.js';
 
@@ -432,6 +434,25 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// Announce-only: the packaged skill is reported, never copied or installed.
+// moduleDir is src/ (repo dev) or dist/ (published package); both parents are
+// the package root. Same idiom as src/evidence.ts:78 and src/help.ts:314.
+export function agentSkillCandidate(moduleDir: string): string {
+  return path.resolve(moduleDir, '..', '.agents', 'skills', 'using-checkchange', 'SKILL.md');
+}
+
+export function agentSkillProbe(moduleDir: string): DoctorProbe {
+  const candidate = agentSkillCandidate(moduleDir);
+  return fs.existsSync(candidate)
+    ? probe('agentSkill', 'present', candidate)
+    : probe(
+        'agentSkill',
+        'absent',
+        'skill not found next to the installed CLI',
+        'reinstall checkchange; the npm package bundles .agents/skills/using-checkchange/SKILL.md',
+      );
+}
+
 // GAP 5: the .NET/Coverlet half of the coverageArtifact remediation. The command
 // is the builtin DOTNET_RUNNER command (src/providers/config.ts:94) and the
 // artifact note is honest about the GUID directory readCoverage actually scans
@@ -543,6 +564,9 @@ async function runDoctor(argv: string[]): Promise<void> {
       ? probe('csharpSdk', 'ok', sdk.version ?? undefined)
       : probe('csharpSdk', 'unfixable', sdk.diagnostic?.detail, sdk.diagnostic?.fix),
   );
+
+  // 7. packaged agent skill (informational: no install, no exit-code impact)
+  probes.push(agentSkillProbe(path.dirname(fileURLToPath(import.meta.url))));
 
   if (json) {
     console.log(JSON.stringify({ command: 'doctor', probes }, null, 2));

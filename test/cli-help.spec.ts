@@ -369,6 +369,7 @@ const DOCTOR_HELP_EXACT = [
   '  providerAvailability  changed file extensions have registered providers',
   '  coverageArtifact    Istanbul JSON, Cobertura XML, or LCOV artifact present and parseable',
   '  csharpSdk           dotnet --version exits 0 (C# complexity is SDK-based)',
+  '  agentSkill          bundled SKILL.md alongside the installed CLI',
   '',
   'Examples:',
   '  checkchange doctor --json',

@@ -107,7 +107,7 @@ describe('subcommand dispatcher (plan task 6)', () => {
     const out = JSON.parse(call[0] as string);
     expect(out.command).toBe('doctor');
     const names = out.probes.map((p: { name: string }) => p.name);
-    expect(names).toEqual(['gitExecutable', 'gitRepo', 'defaultBase', 'providerAvailability', 'coverageArtifact', 'csharpSdk']);
+    expect(names).toEqual(['gitExecutable', 'gitRepo', 'defaultBase', 'providerAvailability', 'coverageArtifact', 'csharpSdk', 'agentSkill']);
     for (const field of EVIDENCE_OUTPUT_FIELDS) {
       expect(out).not.toHaveProperty(field);
     }

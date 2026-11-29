@@ -95,7 +95,8 @@ Probes (always run):
   defaultBase         origin/main or main auto-detected
   providerAvailability  changed file extensions have registered providers
   coverageArtifact    Istanbul JSON, Cobertura XML, or LCOV artifact present and parseable
-  csharpSdk           dotnet --version exits 0 (C# complexity is SDK-based)`,
+  csharpSdk           dotnet --version exits 0 (C# complexity is SDK-based)
+  agentSkill          bundled SKILL.md alongside the installed CLI`,
   flags: [
     { name: '--json', type: 'boolean', default: false, description: 'Output JSON' },
     { name: '--provider-config', type: 'string', default: null, description: 'Path to checkchange.providers.json' },
