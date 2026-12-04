@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.12] - 2026-12-04
+
+### Changed
+- Version-sync release: no CLI behavior or packaging change. First release published through the automated npm trusted-publishing (OIDC) workflow (`publish.yml` on GitHub Actions, with provenance attestation); 0.5.11 and earlier were published manually. Package version and the four provenance constants are aligned at 0.5.12.
+
 ## [0.5.11] - 2026-11-29
 
 ### Fixed

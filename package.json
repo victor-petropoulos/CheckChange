@@ -1,6 +1,6 @@
 {
   "name": "checkchange",
-  "version": "0.5.11",
+  "version": "0.5.12",
   "license": "MIT",
   "packageManager": "pnpm@11.17.0",
   "type": "module",

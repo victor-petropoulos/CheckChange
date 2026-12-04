@@ -1,5 +1,5 @@
 // Provenance for the crapCalc lineage stage. Self tool version tracks package.json.
-export const crapCalcProvenance = { tool: 'checkchange', version: '0.5.11' } as const;
+export const crapCalcProvenance = { tool: 'checkchange', version: '0.5.12' } as const;
 
 export function calculateCrap(cc: number, coveragePercent: number | null): number | null {
   if (coveragePercent == null) {
