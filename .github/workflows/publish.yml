@@ -1,0 +1,35 @@
+name: publish
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.17.0
+      - name: Setup Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Publish via OIDC trusted publishing
+        run: pnpm publish --access public --provenance --no-git-checks
+      # Fallback on the same id-token: Node 24 bundles npm >= 11.5.1, which
+      # supports trusted publishing. No registry auth token is used anywhere.
+      - name: Publish fallback via npm CLI (OIDC)
+        if: failure()
+        run: npm publish --access public

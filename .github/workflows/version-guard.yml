@@ -1,0 +1,65 @@
+name: version-guard
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check version agreement
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+
+          pkg="$(node -p "require('./package.json').version")"
+          changelog="$(grep -m1 -E '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' CHANGELOG.md 2>/dev/null | sed -E 's/^## \[([^]]+)\].*/\1/' || true)"
+
+          const_version() {
+            awk -v n="$2" 'NR==n { if (match($0, /'\''[0-9]+\.[0-9]+\.[0-9]+'\''/)) print substr($0, RSTART+1, RLENGTH-2) }' "$1"
+          }
+
+          rules="$(const_version src/rules.ts 4)"
+          crap="$(const_version src/crapCalc.ts 2)"
+          evidence="$(const_version src/evidence.ts 63)"
+          csharp="$(const_version src/complexity-providers/csharpDescriptorProvider.ts 232)"
+
+          mismatch=0
+          check_value() {
+            local label="$1" value="$2"
+            if [ -z "$value" ]; then
+              echo "::error::version-guard: could not read ${label}"
+              mismatch=1
+            elif [ "$value" != "$pkg" ]; then
+              echo "::error::version-guard: ${label} is ${value}, package.json is ${pkg}"
+              mismatch=1
+            fi
+          }
+
+          check_value "CHANGELOG.md newest versioned header" "$changelog"
+          check_value "src/rules.ts:4" "$rules"
+          check_value "src/crapCalc.ts:2" "$crap"
+          check_value "src/evidence.ts:63" "$evidence"
+          check_value "src/complexity-providers/csharpDescriptorProvider.ts:232" "$csharp"
+
+          if [ "$mismatch" -eq 1 ]; then
+            echo "::error::version-guard: package.json, CHANGELOG.md, and provenance consts disagree"
+            exit 1
+          fi
+
+          tag="$(git tag --merged "${DEFAULT_BRANCH:-main}" | sort -V | tail -1 | sed -E 's/-dev$//')"
+          tag_version="${tag#v}"
+          if [ -n "$tag_version" ] && [ "$tag_version" != "$pkg" ] && [ "$(printf '%s\n%s\n' "$tag_version" "$pkg" | sort -V | tail -1)" = "$pkg" ]; then
+            echo "::warning::version-guard: package.json ${pkg} is ahead of newest reachable tag ${tag}; tag after the bump commit"
+          fi
+
+          echo "version-guard: package.json ${pkg}; CHANGELOG ${changelog:-<missing>}; consts ${rules}, ${crap}, ${evidence}, ${csharp}; newest tag ${tag:-<none>}"
