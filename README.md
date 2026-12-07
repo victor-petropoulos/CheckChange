@@ -546,6 +546,31 @@ schema version 1 or 2, an absent version treated as 1):
 { "version": 2, "generatedIgnorePatterns": ["src/legacy/gen.js"] }
 ```
 
+Coverage-0-by-design glue — DOM/UI code that cannot be unit-tested — can be
+exempted from high-CRAP WARN via top-level `cov0ByDesign` in
+`checkchange.providers.json`, beside `generatedIgnorePatterns`.
+
+**What it is:** An allowlist of `path#method` entries. The file part is a
+normalized substring match against the changed file path; the method part is
+exact (`render` does not match `renderActive`). Only functions with
+`coverage === 0` are affected: a marked cov0 function with crap above the
+threshold returns PASS with crap retained and shown (e.g. cc6 → crap 42),
+while unmarked cov0 cc6 still WARNs. Null coverage stays NOT_EVALUATED. Stale
+entries match nothing and fail silent — the exemption stops and WARN
+resurfaces on the next run. The default CRAP threshold (`--crap-threshold`)
+remains `30`.
+
+```json
+{
+  "version": 2,
+  "cov0ByDesign": [
+    "src/dom/glue.ts#renderActive",
+    "src/ui/overlay.ts#mount"
+  ],
+  "expectedNotEvaluated": []
+}
+```
+
 ---
 
 # Why the evidence matters

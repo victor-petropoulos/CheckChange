@@ -1,7 +1,7 @@
 import { ChangedFunction } from './evidence.js';
 
 // Provenance for the rules lineage stage. Self tool version tracks package.json.
-export const rulesProvenance = { tool: 'checkchange', version: '0.5.12' } as const;
+export const rulesProvenance = { tool: 'checkchange', version: '0.5.13' } as const;
 
 export interface RuleResult {
   ruleId: string;
@@ -12,6 +12,7 @@ export interface RuleResult {
   threshold: number;
   cc: number;
   coverage: number | null;
+  cov0ByDesign?: boolean;
 }
 
 export interface Rule {
@@ -27,6 +28,19 @@ export interface Rule {
  */
 export function evaluateHighCrap(changed: ChangedFunction[], threshold: number): RuleResult[] {
   return changed.map((cf) => {
+    if (cf.cov0ByDesign === true && cf.coverage === 0) {
+      return {
+        ruleId: "changed-function-high-crap",
+        result: "PASS",
+        file: cf.file,
+        method: cf.method,
+        crap: cf.crap,
+        threshold,
+        cc: cf.cc,
+        coverage: cf.coverage,
+        cov0ByDesign: true,
+      };
+    }
     if (cf.crap === null) {
       return {
         ruleId: "changed-function-high-crap",

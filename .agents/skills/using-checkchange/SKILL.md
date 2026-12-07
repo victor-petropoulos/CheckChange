@@ -123,6 +123,6 @@ if ! checkchange check --base $BASE_REF; then exit 1; fi
 | absent artifact           | Run tests with coverage.                                               |
 | failed artifact           | Fix tests/coverage (malformed JSON, truncation, etc.).                 |
 | NOT_EVALUATED in tests/** | Ignore.                                                                |
-| Gate PASS + completeness INCOMPLETE | Not a clean verdict. State evaluated/NOT_EVALUATED counts next to the gate word; escalate to owner for disposition (add tests / accept untested / exempt via expectedNotEvaluated). Never hard-block. |
+| Gate PASS + completeness INCOMPLETE | Not a clean verdict. State evaluated/NOT_EVALUATED counts next to the gate word; escalate to owner for disposition (add tests / accept untested / exempt via expectedNotEvaluated). Never hard-block. `cov0ByDesign` (`path#method`, provider config) is a separate exemption: it turns a high-CRAP WARN into PASS for deliberately-uncovered coverage-0 glue (CRAP still shown) and does not apply to null-coverage NOT_EVALUATED functions. |
 
 (End of file)

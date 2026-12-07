@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.13] - 2026-12-07
+
+### Added
+- Repositories can now declare deliberately untestable coverage-0 glue (for example DOM/UI code with no unit-test environment) in provider config under the top-level `cov0ByDesign` key, as `path#method` entries. A marked function that has coverage of 0 and would otherwise trip the high-CRAP gate now passes it while its CRAP score is still reported, so the real risk stays visible. Unmarked uncovered functions are gated exactly as before, functions with no coverage data are still not evaluated, and malformed entries are rejected when the config loads.
+
 ## [0.5.12] - 2026-12-04
 
 ### Changed

@@ -60,7 +60,7 @@ export interface DiagnosticLineageEntry {
 }
 
 // Self provenance; version mirrors package.json.
-export const evidenceProvenance = { tool: 'checkchange', version: '0.5.12' } as const;
+export const evidenceProvenance = { tool: 'checkchange', version: '0.5.13' } as const;
 
 function sha256Hex(content: string): string {
   return createHash('sha256').update(content).digest('hex');
@@ -511,6 +511,8 @@ export interface ChangedFunction {
   framework?: string;
   /** True when this function's NOT_EVALUATED result is expected per exemption config. */
   expectedNotEvaluated?: boolean;
+  /** True when this function's high-CRAP result is exempted per cov0-by-design config. */
+  cov0ByDesign?: boolean;
 }
 
 // ---- Extracted helper: extension detection ----
@@ -934,6 +936,31 @@ function markExpectedNotEvaluated(changedFunctions: ChangedFunction[], patterns:
 }
 
 /**
+ * Mark coverage-0-by-design functions per cov0-by-design exemption config.
+ * File part: normalized substring match (same normalizer as markExpectedNotEvaluated).
+ * Method part: exact match. Predicate: coverage === 0 && crap !== null.
+ * Marking only sets the flag; does not mutate cc, crap, or coverage.
+ * Exported for direct unit testing of the marking path.
+ */
+export function markCov0ByDesign(changedFunctions: ChangedFunction[], patterns: string[]): void {
+  // Same one-backslash normalizer as markExpectedNotEvaluated (evidence.ts:926).
+  const normalized = (p: string) => p.split('\\').join('/');
+  for (const cf of changedFunctions) {
+    if (cf.coverage !== 0 || cf.crap === null) continue;
+    const file = normalized(cf.file);
+    const matched = patterns.some((p) => {
+      const hashIdx = p.indexOf('#');
+      const filePart = p.slice(0, hashIdx);
+      const methodPart = p.slice(hashIdx + 1);
+      return file.includes(normalized(filePart)) && cf.method === methodPart;
+    });
+    if (matched) {
+      cf.cov0ByDesign = true;
+    }
+  }
+}
+
+/**
  * P4: evaluated (PASS+WARN) / total rule results; undefined for no results.
  * ponytail: additive signal only — never feeds gate/completeness/exit code.
  */
@@ -997,6 +1024,8 @@ function evaluateChangedFunctions(
     const changedFunctions = correlate(methodEvidence, intervals);
     // P6: mark NOT_EVALUATED functions whose file matches an exemption pattern.
     markExpectedNotEvaluated(changedFunctions, _providerConfig?.expectedNotEvaluated ?? []);
+    // Mark coverage-0-by-design functions per exemption config.
+    markCov0ByDesign(changedFunctions, _providerConfig?.cov0ByDesign ?? []);
     // Step 7: Evaluate rule results (using the existing evaluateHighCrap from rules.js)
     const t0Rules = Date.now();
     const ruleResults = evaluateHighCrap(changedFunctions, threshold);

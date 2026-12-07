@@ -397,6 +397,83 @@ describe('loadProviderConfig', () => {
     expect(source).toBe('repo-root');
     expect(deriveRegistry(loaded, source).get('.py')!.coverageCmd).toBeNull();
   });
+
+  it('accepts cov0ByDesign valid entries', () => {
+    fs.writeFileSync(path.join(dir, 'checkchange.providers.json'), JSON.stringify({
+      version: 1,
+      providers: [{ language: 'go', extensions: ['.go'] }],
+      cov0ByDesign: ['src/dom/glue.ts#renderActive', 'src/ui/overlay.ts#mount'],
+    }));
+    const { config: cfg } = loadProviderConfig(dir);
+    expect(cfg.cov0ByDesign).toEqual(['src/dom/glue.ts#renderActive', 'src/ui/overlay.ts#mount']);
+  });
+
+  it('builtinConfig has cov0ByDesign: []', () => {
+    expect(builtinConfig().cov0ByDesign).toEqual([]);
+  });
+
+  it('rejects cov0ByDesign non-array', () => {
+    fs.writeFileSync(path.join(dir, 'checkchange.providers.json'), JSON.stringify({
+      version: 1,
+      providers: [{ language: 'go', extensions: ['.go'] }],
+      cov0ByDesign: 'not-array',
+    }));
+    expect(() => loadProviderConfig(dir)).toThrow('config: cov0ByDesign must be an array of strings');
+  });
+
+  it('rejects cov0ByDesign non-string entry', () => {
+    fs.writeFileSync(path.join(dir, 'checkchange.providers.json'), JSON.stringify({
+      version: 1,
+      providers: [{ language: 'go', extensions: ['.go'] }],
+      cov0ByDesign: [123],
+    }));
+    expect(() => loadProviderConfig(dir)).toThrow('config: cov0ByDesign must be an array of strings');
+  });
+
+  it('rejects cov0ByDesign empty pattern', () => {
+    fs.writeFileSync(path.join(dir, 'checkchange.providers.json'), JSON.stringify({
+      version: 1,
+      providers: [{ language: 'go', extensions: ['.go'] }],
+      cov0ByDesign: [''],
+    }));
+    expect(() => loadProviderConfig(dir)).toThrow('config: cov0ByDesign patterns must not be empty or whitespace-only');
+  });
+
+  it('rejects cov0ByDesign whitespace-only pattern', () => {
+    fs.writeFileSync(path.join(dir, 'checkchange.providers.json'), JSON.stringify({
+      version: 1,
+      providers: [{ language: 'go', extensions: ['.go'] }],
+      cov0ByDesign: ['   '],
+    }));
+    expect(() => loadProviderConfig(dir)).toThrow('config: cov0ByDesign patterns must not be empty or whitespace-only');
+  });
+
+  it('rejects cov0ByDesign entry without #method', () => {
+    fs.writeFileSync(path.join(dir, 'checkchange.providers.json'), JSON.stringify({
+      version: 1,
+      providers: [{ language: 'go', extensions: ['.go'] }],
+      cov0ByDesign: ['src/dom/glue.ts'],
+    }));
+    expect(() => loadProviderConfig(dir)).toThrow("config: cov0ByDesign entry 'src/dom/glue.ts' missing #method; expected \"path#method\"");
+  });
+
+  it('rejects cov0ByDesign entry with empty method', () => {
+    fs.writeFileSync(path.join(dir, 'checkchange.providers.json'), JSON.stringify({
+      version: 1,
+      providers: [{ language: 'go', extensions: ['.go'] }],
+      cov0ByDesign: ['src/dom/glue.ts#'],
+    }));
+    expect(() => loadProviderConfig(dir)).toThrow("config: cov0ByDesign entry 'src/dom/glue.ts#' empty method; expected \"path#method\"");
+  });
+
+  it('rejects cov0ByDesign entry with empty file path', () => {
+    fs.writeFileSync(path.join(dir, 'checkchange.providers.json'), JSON.stringify({
+      version: 1,
+      providers: [{ language: 'go', extensions: ['.go'] }],
+      cov0ByDesign: ['#renderActive'],
+    }));
+    expect(() => loadProviderConfig(dir)).toThrow("config: cov0ByDesign entry '#renderActive' empty file path; expected \"path#method\"");
+  });
 });
 
 describe('deriveRegistry', () => {

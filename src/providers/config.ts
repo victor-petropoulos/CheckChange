@@ -34,6 +34,8 @@ export interface ProviderConfig {
   generatedIgnorePatterns?: string[];
   /** Path patterns for files whose NOT_EVALUATED result is EXPECTED (default []). */
   expectedNotEvaluated?: string[];
+  /** file#method allowlist coverage-0-by-design glue exempt from high-CRAP WARN (default []). */
+  cov0ByDesign?: string[];
 }
 
 export interface ResolvedProvider {
@@ -116,6 +118,7 @@ export function builtinConfig(): ProviderConfig {
     version: 1,
     generatedIgnorePatterns: [],
     expectedNotEvaluated: [],
+    cov0ByDesign: [],
     providers: [
       {
         language: 'javascript',
@@ -202,6 +205,30 @@ function rejectCoverageCmd(entry: Record<string, unknown>, i: number): void {
   }
 }
 
+// ponytail: extracted from validateConfig to reduce cyclomatic complexity / CRAP.
+function validateCov0ByDesign(raw: unknown): string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.some((p: unknown) => typeof p !== 'string')) {
+    throw new Error('config: cov0ByDesign must be an array of strings');
+  }
+  if ((raw as string[]).some((p) => p.trim().length === 0)) {
+    throw new Error('config: cov0ByDesign patterns must not be empty or whitespace-only');
+  }
+  for (const entry of raw as string[]) {
+    const hashIdx = entry.indexOf('#');
+    if (hashIdx === -1) {
+      throw new Error(`config: cov0ByDesign entry '${entry}' missing #method; expected "path#method"`);
+    }
+    if (hashIdx === 0) {
+      throw new Error(`config: cov0ByDesign entry '${entry}' empty file path; expected "path#method"`);
+    }
+    if (hashIdx === entry.length - 1) {
+      throw new Error(`config: cov0ByDesign entry '${entry}' empty method; expected "path#method"`);
+    }
+  }
+  return raw as string[];
+}
+
 // BEHAVIOR CHANGE (plan task 4, guardrail C1): version 2 accepted alongside 1;
 // absent version is treated as 1. v2 exists to carry `generatedIgnorePatterns`
 // (Q4 re-include escape hatch). Existing v1 configs load unchanged.
@@ -227,6 +254,7 @@ function validateConfig(raw: unknown): ProviderConfig {
     }
     expectedNotEvaluated = raw.expectedNotEvaluated as string[];
   }
+  const cov0ByDesign = validateCov0ByDesign(raw.cov0ByDesign);
   for (const [i, entry] of raw.providers.entries()) {
     if (!isRecord(entry)) throw new Error(`config: providers[${i}] not an object`);
     if (typeof entry.language !== 'string') throw new Error(`config: providers[${i}].language missing`);
@@ -240,7 +268,7 @@ function validateConfig(raw: unknown): ProviderConfig {
     }
   }
   // Defaults merged so consumers never see undefined (spec §4).
-  return { ...(raw as unknown as ProviderConfig), version, generatedIgnorePatterns: generatedIgnorePatterns ?? [], expectedNotEvaluated: expectedNotEvaluated ?? [] };
+  return { ...(raw as unknown as ProviderConfig), version, generatedIgnorePatterns: generatedIgnorePatterns ?? [], expectedNotEvaluated: expectedNotEvaluated ?? [], cov0ByDesign: cov0ByDesign ?? [] };
 }
 
 const REPO_ROOT_NAMES = [

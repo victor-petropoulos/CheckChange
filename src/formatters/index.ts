@@ -24,6 +24,7 @@ export interface ChangedFunctionShape {
   crap: number | null;
   coverage: number | null;
   expectedNotEvaluated?: boolean;
+  cov0ByDesign?: boolean;
 }
 
 export interface RuleResultShape {
@@ -35,6 +36,7 @@ export interface RuleResultShape {
   threshold: number;
   cc: number;
   coverage: number | null;
+  cov0ByDesign?: boolean;
 }
 
 /** Stable EvidenceOutputShape subset consumed by formatters (structural clone
