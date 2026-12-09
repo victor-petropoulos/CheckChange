@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { basename, relative } from 'node:path';
 import type { ComplexityInfo, MeasurementProvenance } from '../complexity.ts';
+import type { TraceRun } from '../execute.js';
 import { readCoverage, type CoverageResult } from '../coverage.js';
 
 // ponytail: `as const` is deliberately NOT used — ComplexityInfo.provenance is a
@@ -13,14 +14,14 @@ const PYTHON_AST_PROVENANCE = {
 
 export interface PythonASTComplexityProvider {
   extensions: string[];
-  collectComplexity: (cwd: string) => Promise<ComplexityInfo[]>;
+  collectComplexity: (cwd: string, _trace?: TraceRun, changedFiles?: ReadonlySet<string>) => Promise<ComplexityInfo[]>;
   describe(): string;
   readCoverage: (cwd: string, file?: string) => Promise<CoverageResult>;
 }
 
 export const pythonASTComplexityProvider: PythonASTComplexityProvider = {
   extensions: ['.py'],
-  collectComplexity: (cwd: string): Promise<ComplexityInfo[]> => {
+  collectComplexity: (cwd: string, _trace?: TraceRun, changedFiles?: ReadonlySet<string>): Promise<ComplexityInfo[]> => {
     return new Promise((resolve) => {
 try {
          // Find all Python files in the cwd, pruning node_modules and .git directories
@@ -71,6 +72,8 @@ try {
 const complexityInfo: ComplexityInfo[] = [];
 
          for (const file of validFiles) {
+          const rel = relative(cwd, file).replace(/\\/g, '/');
+          if (changedFiles && !changedFiles.has(rel)) continue;
           // We'll create a Python script that uses ast to compute CC for each function in the file
           const pythonScript = `
 import ast
@@ -153,10 +156,8 @@ if __name__ == '__main__':
           }
 
           for (const info of parsed) {
-            // Convert to relative path for consistency with other providers
-            const rel = relative(cwd, info.file);
             complexityInfo.push({
-              file: rel.replace(/\\/g, '/'),
+              file: rel,
               method: info.method,
               lineStart: info.lineStart,
               lineEnd: info.lineEnd,

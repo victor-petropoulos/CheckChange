@@ -150,3 +150,30 @@ describe('Python AST Complexity Provider CC Correlation', () => {
     expect(correlation).toBeGreaterThanOrEqual(0.95);
   });
 });
+describe('Python AST Complexity Provider changedFiles hint', () => {
+  const hintDir = resolve(__dirname, '../test/temp/python-cc-hint');
+
+  beforeAll(() => {
+    rmSync(hintDir, { recursive: true, force: true });
+    mkdirSync(hintDir, { recursive: true });
+    writeFileSync(join(hintDir, 'a.py'), 'def foo():\n    return 1\n', 'utf8');
+    writeFileSync(join(hintDir, 'b.py'), 'def bar(x):\n    if x:\n        return x\n    return 0\n', 'utf8');
+  });
+
+  afterAll(() => {
+    rmSync(hintDir, { recursive: true, force: true });
+  });
+
+  test('filters to changedFiles when hint provided; returns all when omitted', async () => {
+    const onlyA = await pythonASTComplexityProvider.collectComplexity(
+      hintDir,
+      undefined,
+      new Set(['a.py'])
+    );
+    expect(onlyA.map((i) => i.file).sort()).toEqual(['a.py']);
+    expect(onlyA.map((i) => i.method)).toEqual(['foo']);
+
+    const all = await pythonASTComplexityProvider.collectComplexity(hintDir);
+    expect(all.map((i) => i.file).sort()).toEqual(['a.py', 'b.py']);
+  });
+});

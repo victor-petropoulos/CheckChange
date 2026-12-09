@@ -32,12 +32,13 @@
 import { spawnSync } from 'node:child_process';
 import { relative } from 'node:path';
 import type { ComplexityInfo } from '../complexity.ts';
+import type { TraceRun } from '../execute.js';
 import { readCoverage, type CoverageResult } from '../coverage.js';
 import { analyzeCsharpFile, probeDotnetSdk, provenanceForMode, vehicleRejection } from './csharpDescriptorProvider.js';
 
 export interface CSharpComplexityProvider {
   extensions: string[];
-  collectComplexity: (cwd: string) => Promise<ComplexityInfo[]>;
+  collectComplexity: (cwd: string, _trace?: TraceRun, changedFiles?: ReadonlySet<string>) => Promise<ComplexityInfo[]>;
   describe(): string;
   readCoverage: (cwd: string, file?: string) => Promise<CoverageResult>;
 }
@@ -83,9 +84,11 @@ function findCsharpFiles(cwd: string): string[] {
 export const csharpComplexityProvider: CSharpComplexityProvider = {
   extensions: ['.cs'],
 
-  collectComplexity: async (cwd: string): Promise<ComplexityInfo[]> => {
+  collectComplexity: async (cwd: string, _trace?: TraceRun, changedFiles?: ReadonlySet<string>): Promise<ComplexityInfo[]> => {
     const info: ComplexityInfo[] = [];
     for (const file of findCsharpFiles(cwd)) {
+      const rel = relative(cwd, file).replace(/\\/g, '/');
+      if (changedFiles && !changedFiles.has(rel)) continue;
       try {
         const { descriptors, mode, diagnostic } = await analyzeCsharpFile(file);
         // ponytail: ONE provenance value for the whole file — `mode` is per-file,
@@ -108,7 +111,7 @@ export const csharpComplexityProvider: CSharpComplexityProvider = {
             // changedFunctions empty for every .cs repo, with analysisStatus still
             // SUCCESS — a silent nothing. Backslash normalisation matches python so a
             // Windows-generated Coverlet `filename` key lines up too.
-            file: relative(cwd, file).replace(/\\/g, '/'),
+            file: rel,
             // displayName is already `Container.Name` (or bare `Name` at top
             // level), which is exactly the `info.method` form attribution keys
             // against at src/attribution.ts:144.

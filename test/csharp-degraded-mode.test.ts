@@ -870,3 +870,36 @@ describe('WS3.6 constructor `.ctor` naming degrades safely at the coverage join'
     }
   });
 });
+
+describe('C# provider changedFiles hint', () => {
+  test('filters to changedFiles when hint provided; returns all when omitted', async () => {
+    stubDotnet(() => PROBE_ENOENT);
+    writeFileSync(join(tmpDir, 'Other.cs'), `namespace Sample
+{
+    public class Other
+    {
+        public int Ping(int x)
+        {
+            if (x > 0)
+            {
+                return x;
+            }
+            return 0;
+        }
+    }
+}
+`);
+    const { csharpComplexityProvider } = await import('../src/complexity-providers/csharpComplexityProvider.js');
+
+    const onlyWidget = await csharpComplexityProvider.collectComplexity(
+      tmpDir,
+      undefined,
+      new Set(['Widget.cs'])
+    );
+    expect(onlyWidget.map((i) => i.file)).toEqual(['Widget.cs', 'Widget.cs']);
+    expect(onlyWidget.map((i) => i.method).sort()).toEqual(['Widget.Grow', 'Widget.IsReady']);
+
+    const all = await csharpComplexityProvider.collectComplexity(tmpDir);
+    expect(all.map((i) => i.file).sort()).toEqual(['Other.cs', 'Widget.cs', 'Widget.cs']);
+  });
+});

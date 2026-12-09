@@ -60,7 +60,7 @@ export interface DiagnosticLineageEntry {
 }
 
 // Self provenance; version mirrors package.json.
-export const evidenceProvenance = { tool: 'checkchange', version: '0.5.13' } as const;
+export const evidenceProvenance = { tool: 'checkchange', version: '0.5.14' } as const;
 
 function sha256Hex(content: string): string {
   return createHash('sha256').update(content).digest('hex');
@@ -548,11 +548,15 @@ export function detectExtension(intervals: Map<string, { start: number; end: num
 // warns, empty still passes (nothing to claim).
 export function computeGateAndCompleteness(ruleResults: RuleResult[]): { gate: string; completeness: string } {
   const hasWarn = ruleResults.some((r) => r.result === 'WARN');
-  const hasNotEvaluated = ruleResults.some((r) => r.result === 'NOT_EVALUATED');
+  // Expected NOT_EVALUATED (per exemption config) is not a coverage gap; only an
+  // UNEXPECTED NOT_EVALUATED keeps the run INCOMPLETE. undefined/false = unexpected.
+  const hasUnexpectedNotEvaluated = ruleResults.some(
+    (r) => r.result === 'NOT_EVALUATED' && r.expectedNotEvaluated !== true
+  );
   const allNotEvaluated = ruleResults.length > 0 && ruleResults.every((r) => r.result === 'NOT_EVALUATED');
   return {
     gate: hasWarn ? 'WARN' : allNotEvaluated ? 'NOT_EVALUATED' : 'PASS',
-    completeness: hasNotEvaluated ? 'INCOMPLETE' : 'COMPLETE',
+    completeness: hasUnexpectedNotEvaluated ? 'INCOMPLETE' : 'COMPLETE',
   };
 }
 

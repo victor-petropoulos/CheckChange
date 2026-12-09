@@ -95,7 +95,12 @@ describe('detectExtension', () => {
 // ---- computeGateAndCompleteness ----
 
 describe('computeGateAndCompleteness', () => {
-  const makeResult = (result: RuleResult['result'], file = 'src/x.ts', method = 'fn'): RuleResult => ({
+  const makeResult = (
+    result: RuleResult['result'],
+    file = 'src/x.ts',
+    method = 'fn',
+    expectedNotEvaluated = false,
+  ): RuleResult => ({
     ruleId: 'changed-function-high-crap',
     result,
     file,
@@ -104,6 +109,7 @@ describe('computeGateAndCompleteness', () => {
     threshold: 30,
     cc: 5,
     coverage: 50,
+    expectedNotEvaluated,
   });
 
   test('all PASS → gate PASS, completeness COMPLETE', () => {
@@ -159,6 +165,45 @@ describe('computeGateAndCompleteness', () => {
     const { gate, completeness } = computeGateAndCompleteness(results);
     expect(gate).toBe('PASS');
     expect(completeness).toBe('INCOMPLETE');
+  });
+
+  // P6 (RED, task 1): expected NOT_EVALUATED must not count against completeness.
+  // Current computeGateAndCompleteness (evidence.ts:549-557) ignores expectedNotEvaluated,
+  // so completeness is INCOMPLETE whenever any NOT_EVALUATED exists — these assert the
+  // fixed semantics and must fail red until task 3 wires expectedNotEvaluated in.
+  test('PASS + expected NOT_EVALUATED → gate PASS, completeness COMPLETE', () => {
+    const results = [makeResult('PASS'), makeResult('NOT_EVALUATED', 'src/x.ts', 'fn-a', true)];
+    const { gate, completeness } = computeGateAndCompleteness(results);
+    expect(gate).toBe('PASS');
+    expect(completeness).toBe('COMPLETE');
+  });
+
+  test('PASS + expected NE + unexpected NE → gate PASS, completeness INCOMPLETE', () => {
+    const results = [
+      makeResult('PASS'),
+      makeResult('NOT_EVALUATED', 'src/x.ts', 'fn-a', true),
+      makeResult('NOT_EVALUATED', 'src/x.ts', 'fn-b', false),
+    ];
+    const { gate, completeness } = computeGateAndCompleteness(results);
+    expect(gate).toBe('PASS');
+    expect(completeness).toBe('INCOMPLETE');
+  });
+
+  test('all NOT_EVALUATED, all expected → gate NOT_EVALUATED, completeness COMPLETE', () => {
+    const results = [
+      makeResult('NOT_EVALUATED', 'src/x.ts', 'fn-a', true),
+      makeResult('NOT_EVALUATED', 'src/x.ts', 'fn-b', true),
+    ];
+    const { gate, completeness } = computeGateAndCompleteness(results);
+    expect(gate).toBe('NOT_EVALUATED');
+    expect(completeness).toBe('COMPLETE');
+  });
+
+  test('WARN + expected NOT_EVALUATED → gate WARN, completeness COMPLETE', () => {
+    const results = [makeResult('WARN'), makeResult('NOT_EVALUATED', 'src/x.ts', 'fn-a', true)];
+    const { gate, completeness } = computeGateAndCompleteness(results);
+    expect(gate).toBe('WARN');
+    expect(completeness).toBe('COMPLETE');
   });
 });
 

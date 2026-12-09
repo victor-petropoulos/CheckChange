@@ -571,6 +571,12 @@ remains `30`.
 }
 ```
 
+**Completeness note:** `expectedNotEvaluated` (`src/providers/config.ts:36`) lists
+`path#method` patterns whose CRAP cannot be evaluated (null coverage) and are
+expected `NOT_EVALUATED`. Completeness stays `COMPLETE` when all `NOT_EVALUATED`
+are expected; only an unexpected `NOT_EVALUATED` makes the run `INCOMPLETE`.
+Gate (`NOT_EVALUATED` for all-expected runs) is unchanged.
+
 ---
 
 # Why the evidence matters

@@ -1,7 +1,7 @@
 import { ChangedFunction } from './evidence.js';
 
 // Provenance for the rules lineage stage. Self tool version tracks package.json.
-export const rulesProvenance = { tool: 'checkchange', version: '0.5.13' } as const;
+export const rulesProvenance = { tool: 'checkchange', version: '0.5.14' } as const;
 
 export interface RuleResult {
   ruleId: string;
@@ -13,6 +13,7 @@ export interface RuleResult {
   cc: number;
   coverage: number | null;
   cov0ByDesign?: boolean;
+  expectedNotEvaluated?: boolean;
 }
 
 export interface Rule {
@@ -42,7 +43,7 @@ export function evaluateHighCrap(changed: ChangedFunction[], threshold: number):
       };
     }
     if (cf.crap === null) {
-      return {
+      const notEvaluated: RuleResult = {
         ruleId: "changed-function-high-crap",
         result: "NOT_EVALUATED",
         file: cf.file,
@@ -52,6 +53,15 @@ export function evaluateHighCrap(changed: ChangedFunction[], threshold: number):
         cc: cf.cc,
         coverage: cf.coverage,
       };
+      // Internal completeness marker: defined non-enumerably so JSON evidence
+      // output keeps its existing ruleResults schema (plan task 3 open question:
+      // serializing expectedNotEvaluated is deferred; p6 test 5 pins that the
+      // non-exempt JSON carries no marker). Read directly by
+      // computeGateAndCompleteness (src/evidence.ts:549).
+      if (cf.expectedNotEvaluated === true) {
+        Object.defineProperty(notEvaluated, 'expectedNotEvaluated', { value: true, enumerable: false });
+      }
+      return notEvaluated;
     } else if (cf.crap <= threshold) {
       return {
         ruleId: "changed-function-high-crap",

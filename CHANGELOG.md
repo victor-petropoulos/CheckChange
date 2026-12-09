@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.14] - 2026-12-08
+
+### Changed
+- Python and C# analysis now looks only at the files you changed instead of scanning the whole repository. This is faster on large repositories, and per-function coverage diagnostics for those languages no longer range over files outside the change. Gate verdicts are unchanged.
+
+### Fixed
+- When a function is expected to be not evaluated because of a configured exemption, that expected result no longer makes the run report as incomplete. Only unexpected not-evaluated results now count as incomplete. Gate verdicts and evaluated counts are unchanged.
+
 ## [0.5.13] - 2026-12-07
 
 ### Added

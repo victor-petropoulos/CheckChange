@@ -354,4 +354,71 @@ describe('P6-tool: expectedNotEvaluated config and marking', () => {
       expect(jsonOut).not.toMatch(new RegExp(`"file":"src/math\\.ts".*?"expectedNotEvaluated":true`));
     });
   });
+
+  // ── Test 6: Completeness flip (expected-aware) ──
+  // E2E seam: markExpectedNotEvaluated (evidence.ts:926) → evaluateHighCrap (rules.ts:29-44)
+  // → computeGateAndCompleteness (evidence.ts:549-556). Coverage-unavailable path: crap null → NOT_EVALUATED.
+  describe('completeness flip: expected-aware NOT_EVALUATED', () => {
+    test('6a. all NOT_EVALUATED, all files match expected pattern → completeness COMPLETE / gate NOT_EVALUATED (RED pre-fix)', async () => {
+      fs.writeFileSync(path.join(cfgDir, 'checkchange.providers.json'), JSON.stringify({
+        version: 1,
+        expectedNotEvaluated: ['src/ui'],
+        providers: [{ language: 'typescript', extensions: ['.ts'] }],
+      }), 'utf8');
+
+      initProviderConfig();
+
+      const collect = vi.fn(async () => [
+        { file: 'src/ui/button.ts', method: 'buttonFn', lineStart: 1, lineEnd: 10, cc: 1 },
+        { file: 'src/ui/page.ts', method: 'pageFn', lineStart: 1, lineEnd: 8, cc: 2 },
+      ]);
+      registerProvider('.ts', { collectComplexity: collect, readCoverage: async () => ({ available: false, coverageMap: null, error: false }) });
+
+      const intervals = new Map<string, { start: number; end: number }[]>([
+        ['src/ui/button.ts', [{ start: 1, end: 10 }]],
+        ['src/ui/page.ts', [{ start: 1, end: 8 }]],
+      ]);
+
+      const out = await buildEvidenceOutput('HEAD', intervals, cfgDir, 30);
+
+      expect(out.changedFunctions).toHaveLength(2);
+      // All functions crap null + file matches 'src/ui' → expectedNotEvaluated: true
+      for (const f of out.changedFunctions) expect(f.expectedNotEvaluated).toBe(true);
+
+      // Pre-fix: completeness INCOMPLETE (hasNotEvaluated). Desired: COMPLETE with gate unchanged.
+      expect(out.gate).toBe('NOT_EVALUATED');
+      expect(out.completeness).toBe('COMPLETE'); // RED pre-fix
+    });
+
+    test('6b. mixed expected + unexpected NOT_EVALUATED → completeness INCOMPLETE (boundary pin)', async () => {
+      fs.writeFileSync(path.join(cfgDir, 'checkchange.providers.json'), JSON.stringify({
+        version: 1,
+        expectedNotEvaluated: ['src/ui'],
+        providers: [{ language: 'typescript', extensions: ['.ts'] }],
+      }), 'utf8');
+
+      initProviderConfig();
+
+      const collect = vi.fn(async () => [
+        { file: 'src/ui/button.ts', method: 'buttonFn', lineStart: 1, lineEnd: 10, cc: 1 },
+        { file: 'src/math.ts', method: 'add', lineStart: 1, lineEnd: 5, cc: 3 },
+      ]);
+      registerProvider('.ts', { collectComplexity: collect, readCoverage: async () => ({ available: false, coverageMap: null, error: false }) });
+
+      const intervals = new Map<string, { start: number; end: number }[]>([
+        ['src/ui/button.ts', [{ start: 1, end: 10 }]],
+        ['src/math.ts', [{ start: 1, end: 5 }]],
+      ]);
+
+      const out = await buildEvidenceOutput('HEAD', intervals, cfgDir, 30);
+
+      expect(out.changedFunctions).toHaveLength(2);
+      expect(out.changedFunctions.find(f => f.file === 'src/ui/button.ts')!.expectedNotEvaluated).toBe(true);
+      expect(out.changedFunctions.find(f => f.file === 'src/math.ts')!.expectedNotEvaluated).toBeUndefined();
+
+      // Unexpected NOT_EVALUATED remains → completeness stays INCOMPLETE pre- and post-fix
+      expect(out.gate).toBe('NOT_EVALUATED');
+      expect(out.completeness).toBe('INCOMPLETE');
+    });
+  });
 });
