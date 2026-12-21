@@ -27,7 +27,9 @@ let SUPPORTED_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'
 export interface CheckArgs {
   base: string | null;
   json: boolean;
+  /** @deprecated --cache is a no-op; caching is enabled by default. */
   cache?: boolean;
+  noCache?: boolean;
   autoCoverage?: boolean;
   crapThreshold: number;
   coverageFile: string | undefined;
@@ -166,7 +168,8 @@ function parseFormat(value: string): FormatType {
 export function parseCliArgs(argv: string[] = process.argv.slice(2)): CheckArgs {
   let base: string | null = null;
   let json = false;
-  let cache = false;
+  let cache = false; // legacy --cache: parsed for backward compat, no-op (cache is default-on)
+  let noCache = false;
   let autoCoverage = false;
   let help = false;
   let verbose = false;
@@ -179,8 +182,11 @@ export function parseCliArgs(argv: string[] = process.argv.slice(2)): CheckArgs 
   let i = 0;
   while (i < argv.length) {
     const arg = argv[i]!;
-    if (arg === '--cache') {
-      cache = true;
+    if (arg === '--no-cache') {
+      noCache = true;
+    }
+    else if (arg === '--cache') {
+      cache = true; // deprecated no-op: still parses, cache is enabled by default
     }
     else if (arg === '--auto-coverage') {
       autoCoverage = true;
@@ -239,7 +245,7 @@ export function parseCliArgs(argv: string[] = process.argv.slice(2)): CheckArgs 
     console.error('Error: Command must be "check"');
     process.exit(1);
   }
-  return { base, json, crapThreshold, coverageFile, verbose, allowExternalConfig, ...(cache ? { cache: true } : {}), ...(autoCoverage ? { autoCoverage: true } : {}), ...(format === undefined ? {} : { format }), ...(providerConfigPath === undefined ? {} : { providerConfig: providerConfigPath }) };
+  return { base, json, crapThreshold, coverageFile, verbose, allowExternalConfig, ...(cache ? { cache: true } : {}), ...(noCache ? { noCache: true } : {}), ...(autoCoverage ? { autoCoverage: true } : {}), ...(format === undefined ? {} : { format }), ...(providerConfigPath === undefined ? {} : { providerConfig: providerConfigPath }) };
 }
 
 // Shape of buildEvidenceOutput as consumed by the CLI. EvidenceOutput has no
@@ -372,6 +378,19 @@ export function formatOutput(
 }
 
 /**
+ * Cache gate (auto-cache 2026-12-21): default-on; opt out with --no-cache or
+ * CHECKCHANGE_CACHE=0. Legacy --cache and CHECKCHANGE_CACHE=1 remain accepted
+ * no-ops (cache is already on). CHECKCHANGE_CACHE_DIR is orthogonal (cache.ts).
+ */
+export function resolveCacheEnabled(
+  opts: Pick<CheckArgs, 'noCache'>,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (opts.noCache === true) return false;
+  return env.CHECKCHANGE_CACHE !== '0';
+}
+
+/**
  * The `check` subcommand. Body (messages, exit codes, output) preserved
  * byte-identical from the pre-dispatcher CLI.
  */
@@ -388,9 +407,10 @@ async function runCheck(args: string[]): Promise<void> {
   const resolvedBase = await resolveBaseRef(base);
   // Get changed intervals
   const { intervals } = await getChangedIntervals(resolvedBase);
-  // Incremental caching opt-in (Experiment C, task C-4): --cache flag or
-  // CHECKCHANGE_CACHE=1. Default OFF => evidence.ts provider defaults untouched.
-  const cacheEnabled = opts.cache === true || process.env.CHECKCHANGE_CACHE === '1';
+  // Incremental caching default-on (auto-cache 2026-12-21): opt out with
+  // --no-cache or CHECKCHANGE_CACHE=0. Legacy --cache / CHECKCHANGE_CACHE=1
+  // parse as no-ops. CHECKCHANGE_CACHE_DIR stays orthogonal (src/cache.ts).
+  const cacheEnabled = resolveCacheEnabled(opts);
   if (cacheEnabled) {
     registerCachedProviders();
   }

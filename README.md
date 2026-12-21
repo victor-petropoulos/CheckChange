@@ -303,6 +303,8 @@ Some of the most useful options are:
 | `--json` | Produce machine-readable evidence | off |
 | `--verbose` | Show additional diagnostics | off |
 | `--auto-coverage` | Attempt automatic coverage setup (vitest, jest, pytest, dotnet, or bun) | off |
+| `--no-cache` | Disable incremental caching (caching is enabled by default; `CHECKCHANGE_CACHE=0`) | off |
+| `--cache` | Deprecated no-op (caching is enabled by default; use `--no-cache` to opt out) | off |
 
 Flags are per-command: `checkchange check --help` lists `--format`, `--base`,
 `--json`; every subcommand lists its own flags. Unknown flags are rejected
@@ -313,6 +315,29 @@ The base reference is automatically detected when `--base` is not supplied.
 Provider configuration can be supplied explicitly or discovered from the repository.
 
 ---
+
+
+# Caching
+
+Incremental analysis caching is **enabled by default** on every `checkchange check`
+run (auto-cache 2026-12-21). Results are reused across runs when inputs are
+unchanged, so repeat runs are faster; the analysis output is byte-identical with
+or without the cache.
+
+- **Opt out:** pass `--no-cache`, or set `CHECKCHANGE_CACHE=0`.
+- **Backward compat:** the legacy `--cache` flag and `CHECKCHANGE_CACHE=1`
+  still parse without error but are now no-ops (caching is already on).
+- **Cache location:** `.checkchange/cache/` inside the analyzed repository.
+  On first cache write, checkchange creates `.checkchange/.gitignore` containing
+  `*` (best-effort, errors swallowed) so cache artifacts never pollute git
+  status without touching the consumer's `.gitignore`.
+- **Override:** set `CHECKCHANGE_CACHE_DIR` to an absolute path to relocate the
+  cache (unchanged semantics; orthogonal to the on/off decision).
+- **Output shape:** unchanged. `cacheEnabled` only gates the `--verbose` cache
+  warning drain; JSON/text output is identical.
+
+---
+
 
 # Supported languages and coverage
 

@@ -32,16 +32,17 @@ function runCli(args: string[], cwd?: string): {
   };
 }
 
-// INV-HELP-07/08 fixture: the live 12-line `check --help` output captured VERBATIM
-// from `node dist/cli.js check --help` on 6ba1cbb BEFORE any src change (plan risk 1:
-// "T1 pins source-of-truth = current 12-line output"). T3 appends Examples + footer
-// AFTER these 12 lines without touching them.
-const CHECK_HELP_LIVE_FIRST_12 = [
-  'Usage: checkchange check [--base <ref>] [--json] [--cache] [--auto-coverage] [--crap-threshold <number>] [--coverage-file <path>] [--format github|junit|sarif] [--provider-config <path>] [--allow-external-config] [--verbose]',
+// INV-HELP-07/08 fixture: the live `check --help` options block captured VERBATIM
+// from `node dist/cli.js check --help`. Originally pinned as 12 lines; the
+// auto-cache task added the --no-cache row (deprecated --cache kept), so the
+// pinned head is now 13 lines. Examples + footer follow after these lines.
+const CHECK_HELP_LIVE_HEAD = [
+  'Usage: checkchange check [--base <ref>] [--json] [--no-cache] [--auto-coverage] [--crap-threshold <number>] [--coverage-file <path>] [--format github|junit|sarif] [--provider-config <path>] [--allow-external-config] [--verbose]',
   'Options:',
   '  --base <ref>             Git base reference to compare against (optional, default: auto-detect)',
   '  --json                   Output JSON (default: false)',
-  '  --cache                  Enable incremental caching (default: off; also CHECKCHANGE_CACHE=1 env)',
+  '  --no-cache               Disable incremental caching (default: on; also CHECKCHANGE_CACHE=0 env)',
+  '  --cache                  Deprecated no-op (caching is enabled by default; use --no-cache to opt out)',
   '  --crap-threshold <number> CRAP threshold for WARN (default: 30)',
   '  --coverage-file <path>   Coverage file: Istanbul JSON, Cobertura XML, or LCOV',
   '  --auto-coverage          Detect test runner, generate coverage artifact, retry [experimental]',
@@ -265,11 +266,11 @@ describe('INV-HELP-05: unknown command --help', () => {
 });
 
 describe('INV-HELP-07/08: check --help anti-drift fixture', () => {
-  test('check --help first 12 lines are byte-identical to the pinned live fixture', () => {
+  test('check --help options head is byte-identical to the pinned live fixture', () => {
     const { status, stdout } = runCli(['check', '--help']);
     expect(status, 'exit code of `check --help`').toBe(0);
-    const first12 = stdout.split('\n').slice(0, 12).join('\n');
-    expect(first12).toBe(CHECK_HELP_LIVE_FIRST_12);
+    const head = stdout.split('\n').slice(0, 13).join('\n');
+    expect(head).toBe(CHECK_HELP_LIVE_HEAD);
   });
 });
 

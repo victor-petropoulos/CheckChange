@@ -20,6 +20,14 @@ vi.mock('../src/evidence.js', () => ({ buildEvidenceOutput: vi.fn(), initProvide
 vi.mock('../src/coverage.js', () => ({ readCoverage: vi.fn() }));
 vi.mock('../src/delta.js', () => ({ compareFromFiles: vi.fn() }));
 vi.mock('../src/auto-coverage.js', () => ({ autoCoverage: vi.fn() }));
+// Caching is default-on (auto-cache 2026-12-21), so runCheck now calls
+// registerCachedProviders on every check. Stub cache.js — the real one needs
+// evidence.js provider-registry exports this file's evidence mock does not carry.
+vi.mock('../src/cache.js', () => ({
+  registerCachedProviders: vi.fn(),
+  getCacheWarnings: vi.fn(() => []),
+  clearCacheWarnings: vi.fn(),
+}));
 
 // Task 8 acceptance 4: the 6th probe (`csharpSdk`) reads the provider's memoised
 // `probeDotnetSdk()`. `dotnet` is NEVER really spawned here — the stub answers the

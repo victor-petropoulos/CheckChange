@@ -12,6 +12,15 @@ vi.mock('../src/evidence.js', () => ({
   initProviderConfig: vi.fn().mockReturnValue({ config: {}, registry: new Map() })
 }));
 
+// Caching is default-on (auto-cache 2026-12-21), so runCheck now calls
+// registerCachedProviders on every check. Stub cache.js — the real one needs
+// evidence.js provider-registry exports this file's evidence mock does not carry.
+vi.mock('../src/cache.js', () => ({
+  registerCachedProviders: vi.fn(),
+  getCacheWarnings: vi.fn(() => []),
+  clearCacheWarnings: vi.fn(),
+}));
+
 import * as git from '../src/git.js';
 import * as evidence from '../src/evidence.js';
 

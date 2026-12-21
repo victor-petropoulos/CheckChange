@@ -1,6 +1,6 @@
 {
   "name": "checkchange",
-  "version": "0.5.14",
+  "version": "0.6.0",
   "license": "MIT",
   "packageManager": "pnpm@11.17.0",
   "type": "module",
@@ -42,7 +42,7 @@
     "esbuild@0.28.2": true,
     "fsevents@2.3.3": true
   },
-  "description": "Independent, deterministic evidence and verification layer for AI-assisted software development.",
+  "description": "Deterministic change-risk analysis: complexity + coverage + CRAP evidence gate for Git changes",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/victor-petropoulos/CheckChange.git"

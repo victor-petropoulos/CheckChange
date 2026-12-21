@@ -36,7 +36,7 @@ export interface HelpEntry {
 
 export type CommandName = 'check' | 'doctor' | 'explain' | 'trace' | 'delta' | 'prepare-repo';
 
-const CHECK_USAGE = 'checkchange check [--base <ref>] [--json] [--cache] [--auto-coverage] [--crap-threshold <number>] [--coverage-file <path>] [--format github|junit|sarif] [--provider-config <path>] [--allow-external-config] [--verbose]';
+const CHECK_USAGE = 'checkchange check [--base <ref>] [--json] [--no-cache] [--auto-coverage] [--crap-threshold <number>] [--coverage-file <path>] [--format github|junit|sarif] [--provider-config <path>] [--allow-external-config] [--verbose]';
 
 // ponytail: head is literal, not generated from flags — the hand-aligned option
 // columns and the long "(default: ...)" suffixes are not recoverable from the
@@ -45,7 +45,8 @@ const CHECK_HEAD = `Usage: ${CHECK_USAGE}
 Options:
   --base <ref>             Git base reference to compare against (optional, default: auto-detect)
   --json                   Output JSON (default: false)
-  --cache                  Enable incremental caching (default: off; also CHECKCHANGE_CACHE=1 env)
+  --no-cache               Disable incremental caching (default: on; also CHECKCHANGE_CACHE=0 env)
+  --cache                  Deprecated no-op (caching is enabled by default; use --no-cache to opt out)
   --crap-threshold <number> CRAP threshold for WARN (default: 30)
   --coverage-file <path>   Coverage file: Istanbul JSON, Cobertura XML, or LCOV
   --auto-coverage          Detect test runner, generate coverage artifact, retry [experimental]
@@ -62,7 +63,8 @@ const CHECK: HelpEntry = {
   flags: [
     { name: '--base', type: 'string', default: 'auto-detect', description: 'Git base reference to compare against' },
     { name: '--json', type: 'boolean', default: false, description: 'Output JSON' },
-    { name: '--cache', type: 'boolean', default: false, description: 'Enable incremental caching (CHECKCHANGE_CACHE=1)' },
+    { name: '--no-cache', type: 'boolean', default: false, description: 'Disable incremental caching (caching is enabled by default; CHECKCHANGE_CACHE=0)' },
+    { name: '--cache', type: 'boolean', default: false, description: 'Deprecated no-op (caching is enabled by default; use --no-cache to opt out)' },
     { name: '--crap-threshold', type: 'number', default: 30, description: 'CRAP threshold for WARN' },
     { name: '--coverage-file', type: 'string', default: null, description: 'Coverage file: Istanbul JSON, Cobertura XML, or LCOV' },
     { name: '--auto-coverage', type: 'boolean', default: false, description: 'Auto-generate coverage artifact [experimental]' },

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-21
+
+### Changed
+- Incremental analysis cache is now **default-on** for every `checkchange check`
+  run. Opt out with `--no-cache` or `CHECKCHANGE_CACHE=0`. The legacy `--cache`
+  flag and `CHECKCHANGE_CACHE=1` still parse but are deprecated no-ops (caching
+  is already on). `CHECKCHANGE_CACHE_DIR` absolute-path override is unchanged.
+  Output shape is unchanged (`cacheEnabled` only gates the `--verbose` cache
+  warning drain).
+
+### Added
+- `.checkchange/.gitignore` (containing `*`) is written automatically on first
+  cache-root creation so cache artifacts under `.checkchange/cache/` never pollute
+  a consumer repo's git status. Best-effort: a failed write is swallowed.
+
 ## [0.5.14] - 2026-12-08
 
 ### Changed

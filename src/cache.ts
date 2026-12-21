@@ -198,6 +198,21 @@ async function readEntry<T>(filePath: string, keyString: string, root: string):
 }
 
 /**
+ * Self-ignoring cache dir: write `*` to the cache root's PARENT .gitignore
+ * (.checkchange/.gitignore for the default root) so cache artifacts never
+ * pollute a consumer repo's git status. Best effort: 'wx' makes an existing
+ * file a no-op (idempotent), and every error is swallowed — never throws,
+ * never logs.
+ */
+async function ensureCacheGitignore(root: string): Promise<void> {
+  try {
+    await writeFile(path.join(path.dirname(root), '.gitignore'), '*', { mode: 0o600, flag: 'wx' });
+  } catch {
+    // best effort: already present or unwritable parent is fine
+  }
+}
+
+/**
  * Atomic write: tmp.<pid> (0600) + rename; containment-checked; never throws.
  *
  * Order matters: containment of the parent dir is settled BEFORE the first
@@ -221,6 +236,7 @@ async function writeEntry(filePath: string, root: string, payload: { key: string
     // Strict perms regardless of umask: mkdir mode is masked by umask, chmod is not.
     await chmod(dir, 0o700);
     await chmod(root, 0o700); // cache root itself — root passed explicitly, no dirname guessing
+    await ensureCacheGitignore(root); // best effort, swallows errors; never blocks the cache write
     await writeFile(tmp, JSON.stringify(payload), { mode: 0o600, flag: 'wx' });
     await chmod(tmp, 0o600);
     if (!(await isWithin(tmp, root)) || !(await isWithin(filePath, root))) {
@@ -435,15 +451,17 @@ async function cachedReadCoveragePath(coveragePath: string, cwd: string): Promis
 // @lineage mirrors readCoverage: the returned `contentSha256` is the FIRST artifact
 // that produced a map (scan order), not a digest of the merged map.
 //
-// Returns null when no candidate produced a map, which is what leaves the
-// TestResults scan (and its documented residual limit below) reachable.
+// Returns null when no candidate was accessible, leaving the TestResults scan
+// reachable; returns malformed when accessible candidates all failed conversion.
 async function findCoverageCandidate(candidates: string[], cwd: string): Promise<CoverageResult | null> {
   let mergedMap: CoverageMap | null = null;
   let mergedSha256: string | undefined;
+  let anyAccessible = false;
   for (const candidate of candidates) {
     const filePath = path.join(cwd, candidate);
     try {
       await access(filePath, constants.R_OK);
+      anyAccessible = true;
       const result = await cachedReadCoveragePath(filePath, cwd);
       if (!result.error) {
         if (result.coverageMap) {
@@ -457,7 +475,13 @@ async function findCoverageCandidate(candidates: string[], cwd: string): Promise
       // not accessible, continue
     }
   }
-  if (mergedMap === null) return null;
+  if (mergedMap === null) {
+    // Distinguish "no candidates found" from "candidates found but all failed conversion".
+    // The uncached path returns error:true/malformed when a file exists but can't convert;
+    // returning null here would let cachedReadCoverage fall through to available:false.
+    if (anyAccessible) return { available: true, coverageMap: null, error: true, reason: 'malformed' };
+    return null;
+  }
   const out: CoverageResult = { available: true, coverageMap: mergedMap, error: false };
   if (mergedSha256 !== undefined) out.contentSha256 = mergedSha256;
   return out;
@@ -488,14 +512,10 @@ async function cachedReadCoverage(cwd: string, coverageFile?: string): Promise<C
   // short-circuits everything above. WS2.2 made the literal side merge rather than
   // take the first hit, so both paths now agree on the accumulated result.
   //
-  // RESIDUAL LIMIT (deliberate, not an oversight): when the scan FINDS an artifact
-  // that then fails conversion, this returns `{ available: false }` where the
-  // uncached path returns `{ available: true, error: true, reason: 'malformed' }`.
-  // The cached path has always warned-and-continued for an unconvertible literal
-  // candidate instead of failing hard; changing that taxonomy here would alter
-  // behaviour for every language, which is a separate change with its own blast
-  // radius. The case that was actually broken — a GOOD artifact invisible to the
-  // cache — is closed.
+  // When the scan FINDS an artifact that then fails conversion, findCoverageCandidate
+  // now returns error:true/malformed (matching the uncached path) rather than falling
+  // through to available:false. This was a residual limit before auto-cache made the
+  // cached path the default for every run.
   const found = await findCoverageCandidate(coverageCandidates, cwd);
   if (found) return found;
   const scanned = scanCoberturaUnderTestResults(cwd);
@@ -518,7 +538,10 @@ export function registerCachedProviders(): void {
     // ponytail: snapshot original BEFORE registerProvider overwrites same ext
     const orig = getProvider(ext);
     if (seen.has(key)) {
-      // Same language, different ext — register same cached factory
+      // Same language, different ext — register same cached factory.
+      // Skip non-TS duplicates with no real provider: a stub would shadow
+      // evidence.ts's collectComplexity() fallback (src/evidence.ts:1084).
+      if (!seen.has(`cached:${key}`) && !orig) continue;
       registerProvider(ext, seen.has(`cached:${key}`) ? {
         collectComplexity: cachedTsCollectComplexity,
         readCoverage: cachedReadCoverage,
@@ -537,11 +560,14 @@ export function registerCachedProviders(): void {
       });
       seen.add(`cached:${key}`);
     } else {
-      // Non-TS: cache coverage only; complexity passes through unchanged
+      // Non-TS: cache coverage only; complexity passes through unchanged.
+      // Skip when no real provider exists — registering a stub would shadow
+      // evidence.ts's collectComplexity() fallback (src/evidence.ts:1084).
+      if (!orig) continue;
       registerProvider(ext, {
         // Lazy-load original provider's collectComplexity to avoid circular deps
         collectComplexity: async (cwd: string, trace?: TraceRun, changedFiles?: ReadonlySet<string>) => {
-          return orig ? orig.collectComplexity(cwd, trace, changedFiles) : [];
+          return orig.collectComplexity(cwd, trace, changedFiles);
         },
         readCoverage: cachedReadCoverage,
       });
