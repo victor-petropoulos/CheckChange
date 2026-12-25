@@ -63,7 +63,9 @@ describe('main() integration tests', () => {
 
   test('success PASS json false (no json output, exit 0)', async () => {
     // Arrange
-    setArgv(['--base', 'main', 'check']);
+    // --no-log: fake cwd (/fake/cwd) is unwritable, so default-on run logging
+    // would emit a stderr warning; these tests pin the output contract only.
+    setArgv(['--base', 'main', '--no-log', 'check']);
     mockCwd('/fake/cwd');
     
     validateGitRepoMock.mockResolvedValue(undefined);
@@ -90,7 +92,8 @@ describe('main() integration tests', () => {
 
   test('success PASS json true (console.log JSON, exit 0)', async () => {
     // Arrange
-    setArgv(['--base', 'main', '--json', 'check']);
+    // --no-log: see the json-false test above — fake cwd is unwritable.
+    setArgv(['--base', 'main', '--json', '--no-log', 'check']);
     mockCwd('/fake/cwd');
     
     validateGitRepoMock.mockResolvedValue(undefined);

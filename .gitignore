@@ -46,3 +46,7 @@ npm-debug.log*
 
 .engram/
 .DS_Store
+.code-review-graph/
+
+# agent worktrees
+.worktrees/

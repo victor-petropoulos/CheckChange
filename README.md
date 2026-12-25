@@ -305,6 +305,9 @@ Some of the most useful options are:
 | `--auto-coverage` | Attempt automatic coverage setup (vitest, jest, pytest, dotnet, or bun) | off |
 | `--no-cache` | Disable incremental caching (caching is enabled by default; `CHECKCHANGE_CACHE=0`) | off |
 | `--cache` | Deprecated no-op (caching is enabled by default; use `--no-cache` to opt out) | off |
+| `--no-log` | Do not write the `.checkchange/` run log (logging is on by default) | off |
+| `--log-max <bytes>` | Cap one run log file; oversized reports are logged as a small stub | no cap |
+| `--log-retention <N>` | Keep at most N run logs, pruning the oldest after a write | unlimited |
 
 Flags are per-command: `checkchange check --help` lists `--format`, `--base`,
 `--json`; every subcommand lists its own flags. Unknown flags are rejected
@@ -335,6 +338,25 @@ or without the cache.
   cache (unchanged semantics; orthogonal to the on/off decision).
 - **Output shape:** unchanged. `cacheEnabled` only gates the `--verbose` cache
   warning drain; JSON/text output is identical.
+
+---
+
+# Run log
+
+Every `checkchange check` run writes the full evidence JSON to
+`.checkchange/runs/<UTC>-<pid>-<rand>.json` plus one pointer line to
+`.checkchange/index.jsonl` (timestamp, repo, base, gate, completeness,
+evaluated/NOT_EVALUATED counts, CRAP threshold, correlation id, analysis
+status, report path). Like the cache, the `.checkchange/` directory is
+gitignored via its self-ignore file, so run logs never pollute git status.
+
+- **Flags:** `--no-log` suppresses the write; `--log-max <bytes>` caps one log
+  (oversized reports are kept as a small parseable stub); `--log-retention <N>`
+  prunes the oldest logs beyond N.
+- **Labeling:** the `repo` field defaults to the repository's directory name;
+  override it with `CHECKCHANGE_REPO_LABEL`.
+- **Relocation:** set `CHECKCHANGE_LOG_DIR` to an absolute path to move the log
+  root out of the analyzed repository.
 
 ---
 

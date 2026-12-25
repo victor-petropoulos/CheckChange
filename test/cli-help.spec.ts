@@ -35,9 +35,11 @@ function runCli(args: string[], cwd?: string): {
 // INV-HELP-07/08 fixture: the live `check --help` options block captured VERBATIM
 // from `node dist/cli.js check --help`. Originally pinned as 12 lines; the
 // auto-cache task added the --no-cache row (deprecated --cache kept), so the
-// pinned head is now 13 lines. Examples + footer follow after these lines.
+// pinned head was 13 lines; the run-log task (A2) added --no-log/--log-max/
+// --log-retention, so the pinned head is now 16 lines. Examples + footer
+// follow after these lines.
 const CHECK_HELP_LIVE_HEAD = [
-  'Usage: checkchange check [--base <ref>] [--json] [--no-cache] [--auto-coverage] [--crap-threshold <number>] [--coverage-file <path>] [--format github|junit|sarif] [--provider-config <path>] [--allow-external-config] [--verbose]',
+  'Usage: checkchange check [--base <ref>] [--json] [--no-cache] [--auto-coverage] [--crap-threshold <number>] [--coverage-file <path>] [--format github|junit|sarif] [--provider-config <path>] [--allow-external-config] [--verbose] [--no-log] [--log-max <bytes>] [--log-retention <N>]',
   'Options:',
   '  --base <ref>             Git base reference to compare against (optional, default: auto-detect)',
   '  --json                   Output JSON (default: false)',
@@ -50,6 +52,9 @@ const CHECK_HELP_LIVE_HEAD = [
   '  --provider-config <path> Path to checkchange.providers.json (overrides builtin defaults)',
   '  --allow-external-config  Authorize an external provider config path (default: false)',
   '  --verbose                Print diagnostic info to stderr',
+  '  --no-log                 Do not write the .checkchange/ run log (default: logging on)',
+  '  --log-max <bytes>        Cap one run log file; oversized reports are logged as a stub (default: no cap)',
+  '  --log-retention <N>      Keep at most N run logs, pruning the oldest after a write (default: unlimited)',
 ].join('\n');
 
 describe('INV-HELP-01: subcommand --help exits 0 with Usage:', () => {
@@ -269,7 +274,7 @@ describe('INV-HELP-07/08: check --help anti-drift fixture', () => {
   test('check --help options head is byte-identical to the pinned live fixture', () => {
     const { status, stdout } = runCli(['check', '--help']);
     expect(status, 'exit code of `check --help`').toBe(0);
-    const head = stdout.split('\n').slice(0, 13).join('\n');
+    const head = stdout.split('\n').slice(0, 16).join('\n');
     expect(head).toBe(CHECK_HELP_LIVE_HEAD);
   });
 });

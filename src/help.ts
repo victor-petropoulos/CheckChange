@@ -36,7 +36,7 @@ export interface HelpEntry {
 
 export type CommandName = 'check' | 'doctor' | 'explain' | 'trace' | 'delta' | 'prepare-repo';
 
-const CHECK_USAGE = 'checkchange check [--base <ref>] [--json] [--no-cache] [--auto-coverage] [--crap-threshold <number>] [--coverage-file <path>] [--format github|junit|sarif] [--provider-config <path>] [--allow-external-config] [--verbose]';
+const CHECK_USAGE = 'checkchange check [--base <ref>] [--json] [--no-cache] [--auto-coverage] [--crap-threshold <number>] [--coverage-file <path>] [--format github|junit|sarif] [--provider-config <path>] [--allow-external-config] [--verbose] [--no-log] [--log-max <bytes>] [--log-retention <N>]';
 
 // ponytail: head is literal, not generated from flags — the hand-aligned option
 // columns and the long "(default: ...)" suffixes are not recoverable from the
@@ -53,7 +53,10 @@ Options:
   --format <name>          Output format: github, junit, sarif (default: none)
   --provider-config <path> Path to checkchange.providers.json (overrides builtin defaults)
   --allow-external-config  Authorize an external provider config path (default: false)
-  --verbose                Print diagnostic info to stderr`;
+  --verbose                Print diagnostic info to stderr
+  --no-log                 Do not write the .checkchange/ run log (default: logging on)
+  --log-max <bytes>        Cap one run log file; oversized reports are logged as a stub (default: no cap)
+  --log-retention <N>      Keep at most N run logs, pruning the oldest after a write (default: unlimited)`;
 
 const CHECK: HelpEntry = {
   command: 'check',
@@ -72,6 +75,9 @@ const CHECK: HelpEntry = {
     { name: '--provider-config', type: 'string', default: null, description: 'Path to checkchange.providers.json' },
     { name: '--allow-external-config', type: 'boolean', default: false, description: 'Authorize external provider config' },
     { name: '--verbose', type: 'boolean', default: false, description: 'Print diagnostic info to stderr' },
+    { name: '--no-log', type: 'boolean', default: false, description: 'Do not write the .checkchange/ run log' },
+    { name: '--log-max', type: 'number', default: null, description: 'Cap one run log file in bytes; oversized reports are logged as a small stub' },
+    { name: '--log-retention', type: 'number', default: null, description: 'Keep at most N run logs, pruning the oldest after a write' },
   ],
   examples: [
     'checkchange check --base main --json',

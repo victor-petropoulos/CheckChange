@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-25
+
+### Added
+
+- **Per-repo run log for `check` runs.** Every `checkchange check` run now writes the full evidence JSON to `.checkchange/runs/<UTC>-<pid>-<rand>.json` and one pointer line to `.checkchange/index.jsonl` (timestamp, repo, base, gate, completeness, evaluated/NOT_EVALUATED counts, CRAP threshold, correlation id, analysis status, report path). The `.checkchange/` directory is gitignored via the cache dir's self-ignore, so run logs never pollute your working tree.
+- **Run-log flags.** `--no-log` suppresses the write; `--log-max <bytes>` caps one log (oversized reports are kept as a small parseable stub); `--log-retention <N>` prunes the oldest logs beyond N.
+- **Repo labeling for the run log.** The `repo` field of each run-log index line defaults to the analyzed repository's directory name; set `CHECKCHANGE_REPO_LABEL` to override it (useful when several checkouts share a directory name).
+
+### Changed
+
+- `checkchange check --help` lists the three new flags. The `trace` subcommand's correlation id is now also recorded in each run's log line, so gate runs can be correlated to their trace output.
+
 ## [0.6.0] - 2026-12-21
 
 ### Changed
