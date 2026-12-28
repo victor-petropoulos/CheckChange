@@ -84,7 +84,7 @@ const BUN_RUNNER: TestRunner = {
 const PYTEST_RUNNER: TestRunner = {
   name: 'pytest',
   configFiles: ['pyproject.toml', 'pytest.ini', 'setup.cfg', 'requirements.txt'],
-  binaryProbes: ['.venv/bin/pytest', 'VIRTUAL_ENV', 'python3 -m pytest'],
+  binaryProbes: ['.venv/bin/pytest', 'pytest --version', 'VIRTUAL_ENV', 'python3 -m pytest'],
   command: ['python3', '-m', 'pytest', '--cov', '--cov-report=xml'],
   artifact: 'coverage.xml',
 };

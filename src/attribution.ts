@@ -180,6 +180,13 @@ function descriptorIndex(methodDescriptors: MethodDescriptor[]): Map<string, Met
     const key = `${descriptor.containerName ? descriptor.containerName + '.' : ''}${descriptor.functionName}:${descriptor.startLine}`;
     descriptorMap.set(key, descriptor);
   }
+  // Python complexity emits bare node.name (no container prefix), unlike the
+  // container-qualified descriptor key above. Add unqualified aliases (line
+  // numbers are unique per def in a file) without overwriting qualified keys.
+  for (const descriptor of methodDescriptors) {
+    const shortKey = `${descriptor.functionName}:${descriptor.startLine}`;
+    if (!descriptorMap.has(shortKey)) descriptorMap.set(shortKey, descriptor);
+  }
   return descriptorMap;
 }
 

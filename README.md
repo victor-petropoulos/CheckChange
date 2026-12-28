@@ -302,7 +302,8 @@ Some of the most useful options are:
 | `--format <github\|junit\|sarif>` | CI output format | none |
 | `--json` | Produce machine-readable evidence | off |
 | `--verbose` | Show additional diagnostics | off |
-| `--auto-coverage` | Attempt automatic coverage setup (vitest, jest, pytest, dotnet, or bun) | off |
+| `--auto-coverage` | Redundant alias: coverage is auto-generated when absent by default | on (default) |
+| `--no-auto-coverage` | Disable automatic coverage generation when coverage is absent | off |
 | `--no-cache` | Disable incremental caching (caching is enabled by default; `CHECKCHANGE_CACHE=0`) | off |
 | `--cache` | Deprecated no-op (caching is enabled by default; use `--no-cache` to opt out) | off |
 | `--no-log` | Do not write the `.checkchange/` run log (logging is on by default) | off |

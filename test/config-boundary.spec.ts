@@ -129,7 +129,7 @@ describe('configuration boundary', () => {
 
       const result = autoCoverage(repoRoot);
 
-      expect(result.generatedPath).toBeNull();
+      expect(result.generatedPaths).toEqual([]);
       expect(result.hint).toContain('Coverage runner rejected: /bin/sh');
       expect(result.hint).toContain('not a built-in runner');
       expect(spawnSyncMock).not.toHaveBeenCalled();

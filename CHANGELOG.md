@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-28
+
+### Added
+- Plain `checkchange check` now auto-generates a coverage artifact when none is present, using the same runner detection as `--auto-coverage`. Opt out with `--no-auto-coverage`.
+- Bare `pytest` on PATH (for example a pipx-installed binary) is now detected as a Python test runner.
+- Multi-language repositories get coverage generated for every detected runner (one per language), with results merged automatically.
+
+### Changed
+- `--auto-coverage` is now a redundant alias: coverage generation is on by default unless `--no-auto-coverage` is passed.
+
 ## [0.7.0] - 2026-12-25
 
 ### Added

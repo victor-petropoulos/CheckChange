@@ -67,7 +67,7 @@ describe('builtinConfig', () => {
     const pytest = py.testRunners![0]!;
     expect(pytest.name).toBe('pytest');
     expect(pytest.configFiles).toEqual(['pyproject.toml', 'pytest.ini', 'setup.cfg', 'requirements.txt']);
-    expect(pytest.binaryProbes).toEqual(['.venv/bin/pytest', 'VIRTUAL_ENV', 'python3 -m pytest']);
+    expect(pytest.binaryProbes).toEqual(['.venv/bin/pytest', 'pytest --version', 'VIRTUAL_ENV', 'python3 -m pytest']);
     expect(pytest.command).toEqual(['python3', '-m', 'pytest', '--cov', '--cov-report=xml']);
     expect(pytest.artifact).toBe('coverage.xml');
   });

@@ -33,7 +33,7 @@ vi.mock('../src/git.js', () => ({
   detectDefaultBase: vi.fn(),
 }));
 vi.mock('../src/evidence.js', () => ({ buildEvidenceOutput: vi.fn(), initProviderConfig: vi.fn(() => ({ config: {}, registry: new Map() })) }));
-vi.mock('../src/coverage.js', () => ({ readCoverage: vi.fn() }));
+vi.mock('../src/coverage.js', () => ({ readCoverage: vi.fn(), coverageArtifactExists: vi.fn(async () => true) }));
 vi.mock('../src/delta.js', () => ({ compareFromFiles: vi.fn() }));
 vi.mock('../src/auto-coverage.js', () => ({ autoCoverage: vi.fn() }));
 vi.mock('node:child_process', async (importOriginal) => {

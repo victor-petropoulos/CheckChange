@@ -133,6 +133,8 @@ describe('P3-coverage-hint: coverageHint additive JSON field', () => {
       await setupGitRepoWithFile('src/main.py', 'def x(): pass');
 
       setupProviderConfig('python', ['.py'], [PYTEST_RUNNER]);
+      // Make resolveRunner succeed (configFiles match) so resolvedRunnerHint path is exercised
+      fs.writeFileSync(path.join(cfgDir, 'pytest.ini'), '[pytest]\n');
 
       const collect = vi.fn(async () => [
         { file: 'src/main.py', method: 'x', lineStart: 1, lineEnd: 5, cc: 1 },
@@ -148,8 +150,10 @@ describe('P3-coverage-hint: coverageHint additive JSON field', () => {
       expect(out.gate).toBe('NOT_EVALUATED');
       expect(out.gateReason).toBe('coverage-absent');
       expect(out.coverageHint).toBeDefined();
-      // Hint should reference pytest (python language)
+      // Hint names runner AND full resolved command string (M3: resolveRunner succeeds via pytest.ini)
       expect(out.coverageHint).toContain('pytest');
+      expect(out.coverageHint).toContain('(command: pytest)');
+      expect(out.coverageHint).toContain('Run: pytest');
     });
   });
 
@@ -436,6 +440,92 @@ describe('P3-coverage-hint: coverageHint additive JSON field', () => {
       expect(out.coverageHint).toBeDefined();
       // The gate is NOT_EVALUATED which is non-blocking per design (exit 0)
       // This test validates the gate semantics, not actual CLI exit code
+    });
+  });
+
+  describe('per-language coverageHint (tasks 9 & 10)', () => {
+    const PYTEST_COV_RUNNER = {
+      name: 'pytest',
+      configFiles: ['pytest.ini', 'pyproject.toml'],
+      binaryProbes: ['python3 -m pytest'],
+      command: ['python3', '-m', 'pytest', '--cov', '--cov-report=xml'],
+      artifact: 'coverage.xml',
+    };
+
+    test('(c) multi-language fixture names BOTH Python and TypeScript sections when coverage is absent', async () => {
+      await setupGitRepoWithFile('src/index.ts', 'export const x = 1;');
+      fs.writeFileSync(path.join(cfgDir, 'src', 'main.py'), 'def y():\n    return 2\n');
+      fs.writeFileSync(path.join(cfgDir, 'vitest.config.ts'), 'export default {};\n');
+      fs.writeFileSync(path.join(cfgDir, 'pytest.ini'), '[pytest]\n');
+
+      fs.writeFileSync(path.join(cfgDir, 'checkchange.providers.json'), JSON.stringify({
+        version: 1,
+        providers: [
+          { language: 'typescript', extensions: ['.ts', '.tsx'], testRunners: [VITEST_RUNNER] },
+          { language: 'python', extensions: ['.py'], testRunners: [PYTEST_COV_RUNNER] },
+        ],
+      }), 'utf8');
+      initProviderConfig();
+
+      registerProvider('.ts', {
+        collectComplexity: vi.fn(async () => [{ file: 'src/index.ts', method: 'x', lineStart: 1, lineEnd: 5, cc: 1 }]),
+        readCoverage: async () => ({ available: false, coverageMap: null, error: false }),
+      });
+      registerProvider('.py', {
+        collectComplexity: vi.fn(async () => [{ file: 'src/main.py', method: 'y', lineStart: 1, lineEnd: 2, cc: 1 }]),
+        readCoverage: async () => ({ available: false, coverageMap: null, error: false }),
+      });
+
+      const intervals = new Map<string, { start: number; end: number }[]>([
+        ['src/index.ts', [{ start: 1, end: 5 }]],
+        ['src/main.py', [{ start: 1, end: 2 }]],
+      ]);
+      const out = await buildEvidenceOutput('HEAD', intervals, cfgDir, 30);
+
+      expect(out.gate).toBe('NOT_EVALUATED');
+      expect(out.coverageHint).toBeDefined();
+      expect(out.coverageHint).toContain('TypeScript');
+      expect(out.coverageHint).toContain('Python');
+      expect(out.coverageHint).toContain('npx vitest run --coverage');
+      expect(out.coverageHint).toContain('python3 -m pytest --cov --cov-report=xml');
+      expect(out.coverageHint).toContain('pip install pytest-cov');
+    });
+
+    test('(b) multi-language fixture with one language undetected names both the resolved remedy and the uncovered language', async () => {
+      await setupGitRepoWithFile('src/index.ts', 'export const x = 1;');
+      fs.writeFileSync(path.join(cfgDir, 'src', 'main.py'), 'def y():\n    return 2\n');
+      fs.writeFileSync(path.join(cfgDir, 'vitest.config.ts'), 'export default {};\n');
+      // No pytest.ini / pyproject.toml → python runner NOT resolved, typescript runner resolved.
+
+      fs.writeFileSync(path.join(cfgDir, 'checkchange.providers.json'), JSON.stringify({
+        version: 1,
+        providers: [
+          { language: 'typescript', extensions: ['.ts', '.tsx'], testRunners: [VITEST_RUNNER] },
+          { language: 'python', extensions: ['.py'], testRunners: [PYTEST_COV_RUNNER] },
+        ],
+      }), 'utf8');
+      initProviderConfig();
+
+      registerProvider('.ts', {
+        collectComplexity: vi.fn(async () => [{ file: 'src/index.ts', method: 'x', lineStart: 1, lineEnd: 5, cc: 1 }]),
+        readCoverage: async () => ({ available: false, coverageMap: null, error: false }),
+      });
+      registerProvider('.py', {
+        collectComplexity: vi.fn(async () => [{ file: 'src/main.py', method: 'y', lineStart: 1, lineEnd: 2, cc: 1 }]),
+        readCoverage: async () => ({ available: false, coverageMap: null, error: false }),
+      });
+
+      const intervals = new Map<string, { start: number; end: number }[]>([
+        ['src/index.ts', [{ start: 1, end: 5 }]],
+        ['src/main.py', [{ start: 1, end: 2 }]],
+      ]);
+      const out = await buildEvidenceOutput('HEAD', intervals, cfgDir, 30);
+
+      expect(out.coverageHint).toBeDefined();
+      expect(out.coverageHint).toContain('TypeScript');
+      expect(out.coverageHint).toContain('npx vitest run --coverage');
+      expect(out.coverageHint).toContain('Python');
+      expect(out.coverageHint).toContain('No test runner detected');
     });
   });
 });

@@ -109,10 +109,10 @@ describe('autoCoverage package-deps fallback HIT', () => {
 
     setupProviderConfig('typescript', ['.ts', '.tsx'], [VITEST_RUNNER]);
 
-    const { generatedPath, hint } = autoCoverage(cfgDir);
+    const { generatedPaths, hint } = autoCoverage(cfgDir);
 
     // Should resolve runner via package.json dependency
-    expect(generatedPath).toBeDefined();
+    expect(generatedPaths).toHaveLength(1);
     expect(hint).toBeNull();
 
     // Verify the resolved runner has provenance from package.json:vitest
@@ -176,10 +176,10 @@ describe('autoCoverage fallback MISS', () => {
       { name: 'jest', configFiles: ['jest.config.*'], binaryProbes: ['/nonexistent/jest'], command: ['npx', 'jest', '--coverage'], artifact: 'coverage/coverage-final.json' },
     ]);
 
-    const { generatedPath, hint } = autoCoverage(cfgDir);
+    const { generatedPaths, hint } = autoCoverage(cfgDir);
 
     // No runner resolved (no config files, no binary probes, no package.json deps) → generatedPath null
-    expect(generatedPath).toBeNull();
+    expect(generatedPaths).toEqual([]);
     // hint should name registry runner names
     expect(hint).toBeDefined();
     expect(typeof hint).toBe('string');
@@ -242,11 +242,11 @@ describe('autoCoverage no source files', () => {
       providers: [{ language: 'typescript', extensions: ['.ts', '.tsx'], testRunners: [VITEST_RUNNER] }],
     }), 'utf8');
 
-    const { generatedPath, hint } = autoCoverage(cfgDir);
+    const { generatedPaths, hint } = autoCoverage(cfgDir);
 
     // No source files → resolveRunnerFromPackageDeps returns empty map
     // autoCoverage falls through to noRunnerHint
-    expect(generatedPath).toBeNull();
+    expect(generatedPaths).toEqual([]);
     expect(hint).toBeDefined();
     expect(typeof hint).toBe('string');
     // noRunnerHint should produce a hint about no test runner detected
@@ -304,10 +304,10 @@ describe('autoCoverage per-language correctness', () => {
 
     // Python with package.json vitest dep should NOT resolve vitest runner
     // Python detection falls to config-file/binary-probe path
-    const { generatedPath, hint } = autoCoverage(cfgDir);
+    const { generatedPaths, hint } = autoCoverage(cfgDir);
 
     // generatedPath should be null since python doesn't use package.json deps for runner detection
-    expect(generatedPath).toBeNull();
+    expect(generatedPaths).toEqual([]);
     // hint should reference pytest (python language), NOT vitest
     expect(hint).toBeDefined();
     expect(hint).toContain('pytest');
@@ -367,10 +367,10 @@ describe('autoCoverage first-wins ordering', () => {
       { name: 'jest', configFiles: ['jest.config.*'], binaryProbes: [], command: ['npx', 'jest', '--coverage'], artifact: 'coverage/coverage-final.json' },
     ]);
 
-    const { generatedPath, hint } = autoCoverage(cfgDir);
+    const { generatedPaths, hint } = autoCoverage(cfgDir);
 
     // Should resolve vitest first (first-wins ordering)
-    expect(generatedPath).toBeDefined();
+    expect(generatedPaths).toHaveLength(1);
     expect(hint).toBeNull();
 
     const spawnSync = (vi.mocked(childProcess.spawnSync) as any);

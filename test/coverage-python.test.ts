@@ -1,6 +1,6 @@
 import { describe, expect, test, beforeEach, afterEach, vi } from 'vitest';
-import { readCoverage } from '../src/coverage.js';
-import { buildEvidenceOutput } from '../src/evidence.js';
+import { coverageArtifactExists, readCoverage } from '../src/coverage.js';
+import { buildEvidenceOutput, initProviderConfig } from '../src/evidence.js';
 import { writeFileSync, mkdirSync, rmSync, mkdtempSync, readdirSync, readFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -1065,5 +1065,146 @@ def get_health_status() -> dict:
     expect(cf.analyzerStatus).toBe('passed');
     expect(output.gate).toBe('PASS');
     expect(output.completeness).toBe('COMPLETE');
+  });
+
+  test('auto-detect with BOTH .coverage and coverage.xml scores changed Python functions (no fnmap_conflict)', async () => {
+    // Standard `pytest --cov --cov-report=xml` leaves both .coverage and coverage.xml.
+    // Both convert through `coverage json` to the same functions -> merging used to
+    // duplicate fnMap functions in coverageMap, making coverageForMethods return
+    // fnmap_conflict (coverage null, analyzerStatus 'skipped', gate NOT_EVALUATED).
+    initProviderConfig();
+    writeFileSync(join(tmpDir, 'src', 'calc.py'), 'def compute(a, b):\n    if a > b:\n        return a - b\n    return b - a\n\nclass Calc:\n    def double(self, x):\n        return x * 2\n', 'utf8');
+    writeFileSync(join(tmpDir, '.coverage'), 'mock-binary-content', 'utf8');
+    writeFileSync(join(tmpDir, 'coverage.xml'), `<?xml version="1.0" ?>
+<coverage line-rate="0.67" version="7.4.0">
+  <sources><source>${tmpDir}</source></sources>
+  <packages><package name="src"><classes>
+    <class name="calc.py" filename="src/calc.py">
+      <methods/>
+      <lines>
+        <line number="2" hits="1"/>
+        <line number="3" hits="1"/>
+        <line number="4" hits="0"/>
+        <line number="8" hits="1"/>
+      </lines>
+    </class>
+  </classes></package></packages>
+</coverage>`, 'utf8');
+
+    const pythonCoverageJson = {
+      meta: { version: '7.4.0' },
+      files: {
+        'src/calc.py': {
+          executed_lines: [2, 3, 8],
+          missing_lines: [4],
+          excluded_lines: [],
+          summary: { covered_lines: 2, num_statements: 3, percent_covered: 66.67 },
+          // No end_line: real coverage.py omits it; endLine derives from func lines (max = 4).
+          functions: {
+            compute: {
+              start_line: 1,
+              executed_lines: [2, 3],
+              missing_lines: [4],
+              summary: { percent_covered: 66.67 },
+            },
+            'Calc.double': {
+              start_line: 7,
+              executed_lines: [8],
+              missing_lines: [],
+              summary: { percent_covered: 100 },
+            },
+          },
+        },
+      },
+      totals: { covered_lines: 2, num_statements: 3, percent_covered: 66.67 },
+    };
+
+    spawnSyncMock.mockImplementation((cmd: string, args: string[]) => {
+      if (cmd === 'coverage' && args[0] === 'json') {
+        writeFileSync(args[args.indexOf('-o') + 1]!, JSON.stringify(pythonCoverageJson), 'utf8');
+        return { status: 0, stdout: '', stderr: '', error: null };
+      }
+      if (cmd === 'find') {
+        return { status: 0, stdout: `${join(tmpDir, 'src', 'calc.py')}\n`, stderr: '', error: null };
+      }
+      if (cmd === 'python3' && args[0] === '-c') {
+        const script = args[1] ?? '';
+        if (script.includes('bodySpan')) {
+          return {
+            status: 0,
+            stdout: JSON.stringify([{
+              functionName: 'compute',
+              containerName: null,
+              displayName: 'compute',
+              startLine: 1,
+              endLine: 4,
+              complexity: 2,
+              bodySpan: { startLine: 1, startColumn: 0, endLine: 4, endColumn: 14 },
+              expectsStatementCoverage: true,
+              expectsBranchCoverage: false,
+            }, {
+              functionName: 'double',
+              containerName: 'Calc',
+              displayName: 'Calc.double',
+              startLine: 7,
+              endLine: 8,
+              complexity: 1,
+              bodySpan: { startLine: 7, startColumn: 4, endLine: 8, endColumn: 20 },
+              expectsStatementCoverage: true,
+              expectsBranchCoverage: false,
+            }]),
+            stderr: '',
+            error: null,
+          };
+        }
+        return {
+          status: 0,
+          stdout: JSON.stringify([
+            { file: join(tmpDir, 'src', 'calc.py'), method: 'compute', lineStart: 1, lineEnd: 4, cc: 2 },
+            { file: join(tmpDir, 'src', 'calc.py'), method: 'double', lineStart: 7, lineEnd: 8, cc: 1 },
+          ]),
+          stderr: '',
+          error: null,
+        };
+      }
+      return { status: 1, stdout: '', stderr: 'command not found', error: null };
+    });
+
+    const cov = await readCoverage(tmpDir);
+    expect(cov.error).toBe(false);
+    const fcEntry = [...(cov.coverageMap ?? new Map()).entries()].find(([k]) => k.endsWith('src/calc.py'))?.[1];
+    expect(fcEntry).toBeDefined();
+    expect(fcEntry!.functions.length).toBeGreaterThan(0);
+    expect(fcEntry!.statements.length).toBeGreaterThan(0);
+
+    const intervals = new Map<string, { start: number; end: number }[]>();
+    intervals.set('src/calc.py', [{ start: 3, end: 3 }, { start: 8, end: 8 }]);
+    const output = await buildEvidenceOutput('HEAD', intervals, tmpDir, 30);
+
+    expect(output.changedFunctions.length).toBe(2);
+    const cf = output.changedFunctions.find((f) => f.method === 'compute')!;
+    expect(cf).toBeDefined();
+    expect(cf.coverage).not.toBeNull();
+    expect(cf.analyzerStatus).toBe('passed');
+    expect(cf.crap).not.toBeNull();
+    // Method inside a class: complexity reports bare `double` while descriptor container is `Calc`.
+    const cm = output.changedFunctions.find((f) => f.method === 'double')!;
+    expect(cm).toBeDefined();
+    expect(cm.coverage).not.toBeNull();
+    expect(cm.analyzerStatus).toBe('passed');
+    expect(output.gate).toBe('PASS');
+  });
+});
+describe('coverageArtifactExists', () => {
+  let tmpDir: string;
+  beforeEach(() => { tmpDir = mkdtempSync(join(tmpdir(), 'coverage-artifact-test-')); });
+  afterEach(() => { rmSync(tmpDir, { recursive: true, force: true }); });
+
+  test('returns an async false when no coverage candidate exists and true when one does', async () => {
+    const pending = coverageArtifactExists(tmpDir);
+    expect(pending).toBeInstanceOf(Promise);
+    expect(await pending).toBe(false);
+    writeFileSync(join(tmpDir, 'coverage.xml'), '<coverage/>');
+    expect(await coverageArtifactExists(tmpDir)).toBe(true);
   });
 });

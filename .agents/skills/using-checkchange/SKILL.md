@@ -17,9 +17,9 @@ Correct use of `checkchange check`: prevents hallucination, enforces WARN blocks
 - Comparing evidence runs with `delta`.
 
 # What It Entails
-1. Generate coverage artifact before check — required before check:
-   - vitest/jest: `pnpm vitest run --coverage` → `coverage/coverage-final.json`
-   - bun (checkchange >=0.5.4): `checkchange check --auto-coverage` detects bun (bunfig.toml or `bun --version` probe, and the repo must contain at least one source file matching a provider extension: `.ts/.tsx/.js/.jsx/.mjs/.cjs`) and runs `bun test --coverage --coverage-reporter=lcov` itself → `coverage/lcov.info`. Manual recipe when not using --auto-coverage: run that command, then check with `--coverage-file coverage/lcov.info`. Bare `bun test --coverage` prints a table + exit 0 but writes NO artifact (default reporter text) → `coverageArtifact: absent`. No converter needed. vitest cannot run `bun:test` suites — don't try it.
+1. Coverage artifact — generated automatically by `checkchange check` when absent (default-on); no manual step required. Opt out with `--no-auto-coverage`.
+   - Runners detected automatically: vitest, jest, pytest (including a bare `pytest` on PATH, e.g. pipx-installed), dotnet, bun.
+   - Manual recipes (only with `--no-auto-coverage` or for explicit control): vitest/jest: `pnpm vitest run --coverage` → `coverage/coverage-final.json`; bun: `bun test --coverage --coverage-reporter=lcov` → `coverage/lcov.info` (bare `bun test --coverage` writes NO artifact; vitest cannot run `bun:test` suites).
 2. `checkchange check [--base <ref>] [--json] [--cache] [--auto-coverage] [--crap-threshold <n>] [--coverage-file <path>] [--format github|junit|sarif] [--provider-config <path>] [--allow-external-config] [--verbose]` — auto-detects base if omitted (origin/HEAD → origin/master/main → master/main)
 3. Read gate + changedFunctions
 

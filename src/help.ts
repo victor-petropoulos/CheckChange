@@ -36,7 +36,7 @@ export interface HelpEntry {
 
 export type CommandName = 'check' | 'doctor' | 'explain' | 'trace' | 'delta' | 'prepare-repo';
 
-const CHECK_USAGE = 'checkchange check [--base <ref>] [--json] [--no-cache] [--auto-coverage] [--crap-threshold <number>] [--coverage-file <path>] [--format github|junit|sarif] [--provider-config <path>] [--allow-external-config] [--verbose] [--no-log] [--log-max <bytes>] [--log-retention <N>]';
+const CHECK_USAGE = 'checkchange check [--base <ref>] [--json] [--no-cache] [--auto-coverage] [--no-auto-coverage] [--crap-threshold <number>] [--coverage-file <path>] [--format github|junit|sarif] [--provider-config <path>] [--allow-external-config] [--verbose] [--no-log] [--log-max <bytes>] [--log-retention <N>]';
 
 // ponytail: head is literal, not generated from flags — the hand-aligned option
 // columns and the long "(default: ...)" suffixes are not recoverable from the
@@ -49,7 +49,8 @@ Options:
   --cache                  Deprecated no-op (caching is enabled by default; use --no-cache to opt out)
   --crap-threshold <number> CRAP threshold for WARN (default: 30)
   --coverage-file <path>   Coverage file: Istanbul JSON, Cobertura XML, or LCOV
-  --auto-coverage          Detect test runner, generate coverage artifact, retry [experimental]
+  --auto-coverage          Redundant alias: auto-generate coverage when absent is now the default
+  --no-auto-coverage       Disable automatic coverage generation when coverage is absent
   --format <name>          Output format: github, junit, sarif (default: none)
   --provider-config <path> Path to checkchange.providers.json (overrides builtin defaults)
   --allow-external-config  Authorize an external provider config path (default: false)
@@ -70,7 +71,8 @@ const CHECK: HelpEntry = {
     { name: '--cache', type: 'boolean', default: false, description: 'Deprecated no-op (caching is enabled by default; use --no-cache to opt out)' },
     { name: '--crap-threshold', type: 'number', default: 30, description: 'CRAP threshold for WARN' },
     { name: '--coverage-file', type: 'string', default: null, description: 'Coverage file: Istanbul JSON, Cobertura XML, or LCOV' },
-    { name: '--auto-coverage', type: 'boolean', default: false, description: 'Auto-generate coverage artifact [experimental]' },
+    { name: '--auto-coverage', type: 'boolean', default: true, description: 'Auto-generate coverage artifact when absent (default; redundant alias)' },
+    { name: '--no-auto-coverage', type: 'boolean', default: false, description: 'Disable automatic coverage generation when coverage is absent' },
     { name: '--format', type: 'string', default: null, description: 'Output format: github, junit, sarif' },
     { name: '--provider-config', type: 'string', default: null, description: 'Path to checkchange.providers.json' },
     { name: '--allow-external-config', type: 'boolean', default: false, description: 'Authorize external provider config' },

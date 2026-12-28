@@ -436,10 +436,19 @@ function mergeFileCoverage(a: CoverageEntry, b: CoverageEntry): CoverageEntry {
       byLine.set(unit.span.startLine, unit);
     }
   }
+  // Dedupe functions by span (one canonical entry per span, matching istanbul.js):
+  // merging two views of the same Python run (.coverage + coverage.xml) otherwise
+  // duplicates every fnMap span, which coverageForMethods treats as fnmap_conflict.
+  const byFnSpan = new Map<string, CoverageEntry['functions'][number]>();
+  for (const fn of [...a.functions, ...b.functions]) {
+    const { startLine, startColumn, endLine, endColumn } = fn.span;
+    const key = `${startLine}:${startColumn}-${endLine}:${endColumn}`;
+    if (!byFnSpan.has(key)) byFnSpan.set(key, fn);
+  }
   return {
     statements: [...byLine.values()],
     branches: [...a.branches, ...b.branches],
-    functions: [...a.functions, ...b.functions]
+    functions: [...byFnSpan.values()]
   };
 }
 
@@ -724,6 +733,18 @@ async function resolveReadableCandidate(cwd: string, file: string): Promise<stri
   } catch {
     return null;
   }
+}
+
+/** Fast-path existence check using readCoverage's candidate discovery (no parsing). */
+export async function coverageArtifactExists(cwd: string): Promise<boolean> {
+  const registry = providerRegistry();
+  const coverageCandidates = registry
+    ? [...new Set([...registry.values()].flatMap((r) => r.coverageFiles))]
+    : [...PYTHON_COVERAGE_FILES];
+  for (const file of coverageCandidates) {
+    if ((await resolveReadableCandidate(cwd, file)) !== null) return true;
+  }
+  return false;
 }
 
 /**

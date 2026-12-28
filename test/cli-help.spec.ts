@@ -36,10 +36,11 @@ function runCli(args: string[], cwd?: string): {
 // from `node dist/cli.js check --help`. Originally pinned as 12 lines; the
 // auto-cache task added the --no-cache row (deprecated --cache kept), so the
 // pinned head was 13 lines; the run-log task (A2) added --no-log/--log-max/
-// --log-retention, so the pinned head is now 16 lines. Examples + footer
+// --log-retention, so the pinned head was 16 lines; implicit auto-coverage added
+// --no-auto-coverage, so the pinned head is now 17 lines. Examples + footer
 // follow after these lines.
 const CHECK_HELP_LIVE_HEAD = [
-  'Usage: checkchange check [--base <ref>] [--json] [--no-cache] [--auto-coverage] [--crap-threshold <number>] [--coverage-file <path>] [--format github|junit|sarif] [--provider-config <path>] [--allow-external-config] [--verbose] [--no-log] [--log-max <bytes>] [--log-retention <N>]',
+  'Usage: checkchange check [--base <ref>] [--json] [--no-cache] [--auto-coverage] [--no-auto-coverage] [--crap-threshold <number>] [--coverage-file <path>] [--format github|junit|sarif] [--provider-config <path>] [--allow-external-config] [--verbose] [--no-log] [--log-max <bytes>] [--log-retention <N>]',
   'Options:',
   '  --base <ref>             Git base reference to compare against (optional, default: auto-detect)',
   '  --json                   Output JSON (default: false)',
@@ -47,7 +48,8 @@ const CHECK_HELP_LIVE_HEAD = [
   '  --cache                  Deprecated no-op (caching is enabled by default; use --no-cache to opt out)',
   '  --crap-threshold <number> CRAP threshold for WARN (default: 30)',
   '  --coverage-file <path>   Coverage file: Istanbul JSON, Cobertura XML, or LCOV',
-  '  --auto-coverage          Detect test runner, generate coverage artifact, retry [experimental]',
+  '  --auto-coverage          Redundant alias: auto-generate coverage when absent is now the default',
+  '  --no-auto-coverage       Disable automatic coverage generation when coverage is absent',
   '  --format <name>          Output format: github, junit, sarif (default: none)',
   '  --provider-config <path> Path to checkchange.providers.json (overrides builtin defaults)',
   '  --allow-external-config  Authorize an external provider config path (default: false)',
@@ -274,7 +276,7 @@ describe('INV-HELP-07/08: check --help anti-drift fixture', () => {
   test('check --help options head is byte-identical to the pinned live fixture', () => {
     const { status, stdout } = runCli(['check', '--help']);
     expect(status, 'exit code of `check --help`').toBe(0);
-    const head = stdout.split('\n').slice(0, 16).join('\n');
+    const head = stdout.split('\n').slice(0, 17).join('\n');
     expect(head).toBe(CHECK_HELP_LIVE_HEAD);
   });
 });

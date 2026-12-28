@@ -22,7 +22,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { loadProviderConfig, deriveRegistry, builtinConfig, type ResolvedProvider, type ProviderConfig, createGenericCommandProvider } from './providers/index.js';
 import { filterDiffedFiles, type ExcludedGeneratedFile } from './generated-filter.js';
-import { noRunnerHint } from './auto-coverage.js';
+import { noRunnerHint, resolvedRunnerHint } from './auto-coverage.js';
 
 const requireFromEvidence = createRequire(import.meta.url);
 
@@ -60,7 +60,7 @@ export interface DiagnosticLineageEntry {
 }
 
 // Self provenance; version mirrors package.json.
-export const evidenceProvenance = { tool: 'checkchange', version: '0.7.0' } as const;
+export const evidenceProvenance = { tool: 'checkchange', version: '0.8.0' } as const;
 
 function sha256Hex(content: string): string {
   return createHash('sha256').update(content).digest('hex');
@@ -1258,7 +1258,7 @@ export async function buildEvidenceOutput(base: string, intervals: Map<string, {
          ...(coverageAbsentFlip
              ? {
                  gateReason: 'coverage-absent',
-                 coverageHint: noRunnerHint(cwd, _providerRegistry ?? deriveRegistry(_providerConfig ?? builtinConfig(), 'builtin')),
+                 coverageHint: resolvedRunnerHint(cwd, _providerRegistry ?? deriveRegistry(_providerConfig ?? builtinConfig(), 'builtin')) ?? noRunnerHint(cwd, _providerRegistry ?? deriveRegistry(_providerConfig ?? builtinConfig(), 'builtin')),
                }
              : {})
      }, lineage, buildQuality({

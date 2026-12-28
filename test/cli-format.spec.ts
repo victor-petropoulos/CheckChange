@@ -15,7 +15,7 @@ vi.mock('../src/git.js', () => ({
   detectDefaultBase: vi.fn(),
 }));
 vi.mock('../src/evidence.js', () => ({ buildEvidenceOutput: vi.fn(), initProviderConfig: vi.fn(() => ({ config: {}, registry: new Map() })) }));
-vi.mock('../src/coverage.js', () => ({ readCoverage: vi.fn() }));
+vi.mock('../src/coverage.js', () => ({ readCoverage: vi.fn(), coverageArtifactExists: vi.fn(async () => true) }));
 // Caching is default-on (auto-cache 2026-12-21), so runCheck now calls
 // registerCachedProviders on every check. Stub cache.js — the real one needs
 // evidence.js provider-registry exports this file's evidence mock does not carry.
