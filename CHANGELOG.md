@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-31
+
+### Fixed
+- Parse failures no longer hide behind a passing gate. When a changed source file cannot be parsed, the run now reports completeness INCOMPLETE and turns a clean PASS into a WARN (`gateReason: parse-failures`), with each failure listed in diagnostics and in every output format (text, JSON, GitHub annotations, JUnit, SARIF). Previously such runs could report success while evidence was missing.
+- Cached results now carry the identity of what produced them: the file path and the analysis provider are part of the cache key, and two files with identical contents at different paths no longer share a cached result. Upgrading a provider or changing the cache format safely retires old entries.
+- A malformed coverage artifact no longer downgrades a failed analysis to "missing" or "not evaluated" when the cache is on. Failed, malformed, missing, and unsupported states now report identically with the cache on and off.
+- Cache hits now preserve per-function coverage diagnostics, and corrupted or truncated cache entries trigger a safe recompute instead of a fabricated result.
+
+### Changed
+- Cached and uncached runs are now semantically identical: the same gate verdict, completeness, changed-function list, rule results, provenance, and diagnostics either way. Cache warnings remain the only output that differs, and only under `--verbose`.
+- Coverage artifacts from multiple runners merge by full statement spans with a deterministic provenance fingerprint, so merged results are stable across runs.
+
 ## [0.8.0] - 2026-12-28
 
 ### Added

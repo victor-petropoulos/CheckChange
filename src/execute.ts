@@ -65,6 +65,15 @@ export interface CommandResult {
   errorCode: string | undefined;
 }
 
+/** CC-SEC-01-ENV defense-in-depth: system-level git config and /etc/gitattributes
+ *  never apply to child processes. Non-git children (the crap.ts npx call) also
+ *  receive these vars; they are git-specific and inert for npm/npx (WP12-07 —
+ *  verified in WP1.2 testing). GIT_CONFIG_GLOBAL remains honored. */
+export const HARDENED_CHILD_ENV: Readonly<Record<string, string>> = {
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_ATTR_NOSYSTEM: '1',
+};
+
 /**
  * Wrapper around child_process.execFile that returns a CommandResult.
  * Handles ENOENT (command not found) by setting exitCode to null.
@@ -83,7 +92,7 @@ export function execute(
   const start = Date.now();
 
   return new Promise<CommandResult>((resolve) => {
-    execFile(command, args, { cwd, timeout, maxBuffer }, (error, stdout, stderr) => {
+    execFile(command, args, { cwd, timeout, maxBuffer, env: { ...process.env, ...HARDENED_CHILD_ENV } }, (error, stdout, stderr) => {
       const end = Date.now();
       const durationMs = end - start;
 

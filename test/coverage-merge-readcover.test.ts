@@ -34,6 +34,14 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+function unitLine(startLine: number, hits: number) {
+  return { span: { startLine, startColumn: 0, endLine: startLine, endColumn: 0 }, hits };
+}
+
+function entry(statements: Array<ReturnType<typeof unitLine>>) {
+  return { statements, branches: [], functions: [] };
+}
+
 // `coverage json` must not be reachable from either literal under test; the mock
 // records invocations so a test can prove the conversion path was NOT taken.
 const spawnSyncMock = vi.hoisted(() => vi.fn());
@@ -81,14 +89,16 @@ ${classTags}
 `;
 }
 
-/** Istanbul JSON keyed by file path, one statement unit per [line, hits] pair. */
+/** Istanbul JSON keyed by file path, one statement unit per [line, hits] pair.
+ * end.column is 0 so the span matches LCOV's line-only span {line,0,line,0},
+ * making same-span merge/SUM assertions unambiguous across formats. */
 function istanbulJson(files: Array<[file: string, lines: Array<[number, number]>]>): string {
   const report: Record<string, unknown> = {};
   for (const [file, lines] of files) {
     const statementMap: Record<string, unknown> = {};
     const s: Record<string, number> = {};
     lines.forEach(([line, hits], i) => {
-      statementMap[String(i)] = { start: { line, column: 0 }, end: { line, column: 10 } };
+      statementMap[String(i)] = { start: { line, column: 0 }, end: { line, column: 0 } };
       s[String(i)] = hits;
     });
     report[file] = { path: file, statementMap, s, branchMap: {}, b: {}, fnMap: {}, f: {} };
@@ -135,7 +145,7 @@ describe('readCoverage multi-artifact merge (WS2.1)', () => {
     rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  test('two literal artifacts merge: union of files, MAX hits on the conflicting line', async () => {
+  test('two literal artifacts merge: union of files, SUM hits on conflicting same-span line', async () => {
     // coverage.json (Istanbul): Shared.ts line 6 hits=3, plus a file only it instruments.
     // coverage/lcov.info (LCOV): Shared.ts line 6 hits=7, plus a file only IT does.
     writeFileSync(
@@ -162,19 +172,17 @@ describe('readCoverage multi-artifact merge (WS2.1)', () => {
     expect(keys.some((k) => k.toLowerCase().endsWith('onlylcov.ts'))).toBe(true);
     expect(keys.some((k) => k.toLowerCase().endsWith('onlyjson.ts'))).toBe(true);
     expect(keys.filter((k) => k.toLowerCase().endsWith('shared.ts'))).toHaveLength(1);
-    // MAX-on-conflict: line 6 reported as 3 by one artifact and 7 by the other. This is
-    // the assertion the case-folding fix exists for — a case-sensitive boundary returns
-    // [3, 7] here (both files present under separate keys, neither merged).
-    expect(hitsAt(result.coverageMap!, 6)).toEqual([7]);
+    // SUM-on-conflict for same span: line 6 reported as 3 and 7 by two artifacts.
+    // A case-sensitive boundary returns [3, 7] (two keys, never merged).
+    expect(hitsAt(result.coverageMap!, 6)).toEqual([10]);
     // Non-conflicting lines are carried through untouched by the merge.
     expect(hitsAt(result.coverageMap!, 9)).toEqual([5]);
     expect(hitsAt(result.coverageMap!, 12)).toEqual([4]);
   });
 
-  test('MAX-on-conflict is proven against mergeCoverageMaps directly: MIN would give 3', async () => {
-    // Same conflict as the fixture above, resolved through the reducer the seam
-    // calls. If mergeFileCoverage were mutated to keep MIN (`unit.hits < seen.hits`),
-    // this expectation flips 7 -> 3 and the test goes RED.
+  test('SUM-on-conflict for same full span is proven against mergeCoverageMaps directly (upstream SUM)', async () => {
+    // Same full span reported by two artifacts. Upstream istanbul-lib-coverage
+    // sums hits for matching locations (2+5->7, 3+7->10). MIN/MAX would be wrong.
     const low = new Map([['/src/Shared.ts', {
       statements: [{ span: { startLine: 6, startColumn: 0, endLine: 6, endColumn: 0 }, hits: 3 }],
       branches: [],
@@ -189,9 +197,9 @@ describe('readCoverage multi-artifact merge (WS2.1)', () => {
     const merged = mergeCoverageMaps(low, high);
 
     expect(merged.get('/src/Shared.ts')!.statements).toHaveLength(1);
-    expect(merged.get('/src/Shared.ts')!.statements[0].hits).toBe(7);
+    expect(merged.get('/src/Shared.ts')!.statements[0].hits).toBe(10);
     // Merge order must not decide the winner.
-    expect(mergeCoverageMaps(high, low).get('/src/Shared.ts')!.statements[0].hits).toBe(7);
+    expect(mergeCoverageMaps(high, low).get('/src/Shared.ts')!.statements[0].hits).toBe(10);
   });
 
   test('single artifact is unchanged, and contentSha256 is that artifact\'s own bytes hash', async () => {
@@ -211,10 +219,9 @@ describe('readCoverage multi-artifact merge (WS2.1)', () => {
     expect(spawnSyncMock).not.toHaveBeenCalled();
   });
 
-  test('merged contentSha256 is the FIRST artifact\'s hash (scan order), per @lineage', async () => {
-    // Documented divergence, pinned deliberately: CoverageResult carries ONE hash
-    // and it is the first artifact that produced a map, NOT a digest of the union.
-    // A future change that makes this the merged digest breaks this test on purpose.
+  test('merged contentSha256 is the deterministic sorted-artifact fingerprint (WP2.2)', async () => {
+    // WP2.2: multi-artifact fingerprint is deterministic over the complete normalized
+    // input set (sorted by path+sha256), not the first artifact's raw hash.
     const json = istanbulJson([['src/Shared.ts', [[6, 3]]]]);
     const lcovText = lcov([['src/OnlyLcov.ts', [[12, 4]]]]);
     writeFileSync(join(tmpDir, 'coverage.json'), json, 'utf8');
@@ -226,8 +233,16 @@ describe('readCoverage multi-artifact merge (WS2.1)', () => {
     expect(result.coverageMap!.size).toBe(2);
     const jsonHash = createHash('sha256').update(json).digest('hex');
     const lcovHash = createHash('sha256').update(lcovText).digest('hex');
+    const sortedArtifacts = [
+      { path: 'coverage.json', sha256: jsonHash },
+      { path: 'coverage/lcov.info', sha256: lcovHash },
+    ].sort((a, b) => a.path.localeCompare(b.path) || a.sha256.localeCompare(b.sha256));
+    const expectedFingerprint = createHash('sha256').update(JSON.stringify(sortedArtifacts)).digest('hex');
     expect(result.contentSha256).toMatch(/^[0-9a-f]{64}$/);
-    expect([jsonHash, lcovHash]).toContain(result.contentSha256);
+    expect(result.contentSha256).toBe(expectedFingerprint);
+    expect(result.contentSha256).not.toBe(jsonHash);
+    expect(result.contentSha256).not.toBe(lcovHash);
+    expect((result as any).artifacts).toEqual(sortedArtifacts);
   });
 
   test('explicit --coverage-file still wins alone: a sibling artifact is NOT merged in', async () => {
@@ -355,5 +370,107 @@ describe('mergeFunctionCoverageMaps (unit)', () => {
     expect(merged.get('/src/Foo.ts')).toEqual([hit('f', 1, 1), hit('f', 2, 2)]);
     expect(a.get('/src/Foo.ts')).toEqual([hit('f', 1, 1)]);
     expect(b.get('/src/FOO.ts')).toEqual([hit('f', 2, 2)]);
+  });
+});
+
+describe('mergeCoverageMaps statement identity (WP2.2 RED)', () => {
+  test('distinct statements on the same line are unioned (not collapsed by line)', () => {
+    const a = new Map([['/src/Shared.ts', entry([{
+      span: { startLine: 6, startColumn: 0, endLine: 6, endColumn: 10 },
+      hits: 0,
+    }])]]);
+    const b = new Map([['/src/Shared.ts', entry([{
+      span: { startLine: 6, startColumn: 11, endLine: 6, endColumn: 20 },
+      hits: 1,
+    }])]]);
+
+    const merged = mergeCoverageMaps(a, b);
+    const statements = merged.get('/src/Shared.ts')!.statements;
+    expect(statements).toHaveLength(2);
+    expect(statements.map(s => s.hits).sort((x, y) => x - y)).toEqual([0, 1]);
+  });
+
+  test('same full span across two artifacts sums hits (upstream istanbul-lib-coverage SUM)', () => {
+    const a = new Map([['/src/Shared.ts', entry([unitLine(6, 2)])]]);
+    const b = new Map([['/src/Shared.ts', entry([unitLine(6, 3)])]]);
+    expect(mergeCoverageMaps(a, b).get('/src/Shared.ts')!.statements[0].hits).toBe(5);
+    expect(mergeCoverageMaps(b, a).get('/src/Shared.ts')!.statements[0].hits).toBe(5);
+  });
+
+  test('different instrumentation versions (different spans on same line) union deterministically', () => {
+    const v1 = new Map([['/src/A.ts', entry([{
+      span: { startLine: 10, startColumn: 0, endLine: 10, endColumn: 5 },
+      hits: 1,
+    }])]]);
+    const v2 = new Map([['/src/A.ts', entry([{
+      span: { startLine: 10, startColumn: 0, endLine: 10, endColumn: 20 },
+      hits: 2,
+    }])]]);
+    const merged = mergeCoverageMaps(v1, v2);
+    const mergedReverse = mergeCoverageMaps(v2, v1);
+    expect(merged.get('/src/A.ts')!.statements).toHaveLength(2);
+    expect(mergedReverse.get('/src/A.ts')!.statements).toHaveLength(2);
+    expect(merged.get('/src/A.ts')!.statements.map(s => s.hits).sort()).toEqual([1, 2]);
+    expect(mergedReverse.get('/src/A.ts')!.statements.map(s => s.hits).sort()).toEqual([1, 2]);
+  });
+
+  test('duplicate artifact supplied twice sums hits (upstream merge semantics)', () => {
+    const a = new Map([['/src/Dup.ts', entry([unitLine(4, 2)])]]);
+    const merged = mergeCoverageMaps(a, a);
+    expect(merged.get('/src/Dup.ts')!.statements[0].hits).toBe(4);
+    const uncovered = new Map([['/src/Dup.ts', entry([unitLine(4, 0)])]]);
+    expect(mergeCoverageMaps(uncovered, uncovered).get('/src/Dup.ts')!.statements[0].hits).toBe(0);
+  });
+
+  test('branches with same span sum element-wise; functions dedupe by span', () => {
+    const a = new Map([['/src/B.ts', {
+      statements: [],
+      branches: [{ span: { startLine: 1, startColumn: 0, endLine: 1, endColumn: 10 }, hits: [1, 0] }],
+      functions: [{
+        name: 'f', line: 1, hits: 1,
+        span: { startLine: 1, startColumn: 0, endLine: 3, endColumn: 1 },
+        declaration: { startLine: 1, startColumn: 0, endLine: 1, endColumn: 10 },
+      }],
+    }]]);
+    const b = new Map([['/src/B.ts', {
+      statements: [],
+      branches: [{ span: { startLine: 1, startColumn: 0, endLine: 1, endColumn: 10 }, hits: [1, 0] }],
+      functions: [{
+        name: 'f', line: 1, hits: 1,
+        span: { startLine: 1, startColumn: 0, endLine: 3, endColumn: 1 },
+        declaration: { startLine: 1, startColumn: 0, endLine: 1, endColumn: 10 },
+      }],
+    }]]);
+    const merged = mergeCoverageMaps(a, b);
+    expect(merged.get('/src/B.ts')!.branches).toHaveLength(1);
+    expect(merged.get('/src/B.ts')!.branches[0].hits).toEqual([2, 0]);
+    expect(merged.get('/src/B.ts')!.functions).toHaveLength(1);
+  });
+
+  test('inconsistent statement maps for the same span sum hits (no content conflict)', () => {
+    const a = new Map([['/src/Same.ts', entry([{
+      span: { startLine: 2, startColumn: 0, endLine: 2, endColumn: 10 },
+      hits: 3,
+    }])]]);
+    const b = new Map([['/src/Same.ts', entry([{
+      span: { startLine: 2, startColumn: 0, endLine: 2, endColumn: 10 },
+      hits: 4,
+    }])]]);
+    const merged = mergeCoverageMaps(a, b);
+    expect(merged.get('/src/Same.ts')!.statements).toHaveLength(1);
+    expect(merged.get('/src/Same.ts')!.statements[0].hits).toBe(7);
+  });
+
+  test('reverse artifact order and non-reverse filesystem permutation produce identical merged evidence', () => {
+    const first = new Map([['/src/P.ts', entry([unitLine(1, 1)])]]);
+    const second = new Map([['/src/P.ts', entry([unitLine(2, 2)])]]);
+    const third = new Map([['/src/P.ts', entry([unitLine(3, 3)])]]);
+    const forward = mergeCoverageMaps(mergeCoverageMaps(first, second), third);
+    const reverse = mergeCoverageMaps(mergeCoverageMaps(third, second), first);
+    const permuted = mergeCoverageMaps(mergeCoverageMaps(second, third), first);
+    const normalize = (m: ReturnType<typeof mergeCoverageMaps>) =>
+      [...m.entries()].map(([k, v]) => [k, v.statements.map(s => ({ span: s.span, hits: s.hits })).sort((a,b)=>a.span.startLine-b.span.startLine)]);
+    expect(normalize(forward)).toEqual(normalize(reverse));
+    expect(normalize(forward)).toEqual(normalize(permuted));
   });
 });

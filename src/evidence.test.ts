@@ -899,3 +899,39 @@ describe('mapToMethodEvidence', () => {
       expect(normalized('src/dom/glue.ts').includes(normalized('src/dom'))).toBe(true);
     });
   });
+
+// ---- WP2.2: coverage lineage must expose artifact provenance ----
+
+describe('buildCoverageLineageInputs (WP2.2 coverageArtifacts)', () => {
+  const base = (overrides: Partial<CoverageResult> = {}): CoverageResult => ({
+    available: true,
+    coverageMap: new Map(),
+    error: false,
+    contentSha256: 'abc123',
+    ...overrides,
+  });
+
+  test('includes coverageArtifacts when present (repo-relative, no absolute paths)', () => {
+    const r = buildCoverageLineageInputs('coverage/lcov.info', '/repo', {
+      ...base(),
+      // WP2.2 additive field
+      ...( { artifacts: [
+        { path: 'coverage/lcov.info', sha256: 'aaa' },
+        { path: 'coverage.json', sha256: 'bbb' },
+      ] } as any ),
+    } as any, undefined);
+
+    expect((r as any).coverageArtifacts).toEqual([
+      { path: 'coverage/lcov.info', sha256: 'aaa' },
+      { path: 'coverage.json', sha256: 'bbb' },
+    ]);
+    // determinism / no tmp leakage
+    expect(JSON.stringify(r)).not.toContain('/tmp');
+    expect(JSON.stringify(r)).not.toContain('/repo');
+  });
+
+  test('omits coverageArtifacts when absent', () => {
+    const r = buildCoverageLineageInputs(undefined, '/repo', base(), undefined);
+    expect(r).not.toHaveProperty('coverageArtifacts');
+  });
+});

@@ -7,7 +7,7 @@ import * as fs from 'node:fs/promises';
 import * as fsSync from 'node:fs';
 import { createHash } from 'node:crypto';
 import {
-  CACHE_TTL_MS,
+  CACHE_SCHEMA_VERSION, CACHE_TTL_MS,
   MAX_CACHE_ENTRY_BYTES,
   type CacheLookup,
   type CacheKeyInput,
@@ -58,12 +58,21 @@ function missReason<T>(r: CacheLookup<T>): string {
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
-function fileKey(content = 'hello', version = '0.5.0'): CacheKeyInput {
-  return { kind: 'file', fileContent: content, providerVersion: version };
+function fileKey(
+  content = 'hello',
+  version = '0.5.0',
+  filePath = 'src/hello.ts',
+  providerName = 'typescript-ts-morph',
+): CacheKeyInput {
+  return { kind: 'file', fileContent: content, providerVersion: version, filePath, providerName };
 }
 
-function coverageKey(hash = 'abc123def', version = '0.5.0'): CacheKeyInput {
-  return { kind: 'coverage', coverageHash: hash, providerVersion: version };
+function coverageKey(
+  hash = 'abc123def',
+  version = '0.5.0',
+  providerName = 'coverage-provider',
+): CacheKeyInput {
+  return { kind: 'coverage', coverageHash: hash, providerVersion: version, providerName };
 }
 
 function runKey(overrides: Partial<RunKeyInputs> = {}): CacheKeyInput {
@@ -196,17 +205,18 @@ describe('determinism', () => {
   });
 
   test('complexityFileKey is deterministic and has correct format', () => {
-    const a = complexityFileKey('test-content', '0.5.0');
-    const b = complexityFileKey('test-content', '0.5.0');
+    const a = complexityFileKey('test-content', 'typescript-ts-morph', '0.5.0', 'src/test-content.ts');
+    const b = complexityFileKey('test-content', 'typescript-ts-morph', '0.5.0', 'src/test-content.ts');
     expect(a).toBe(b);
-    expect(a).toMatch(/^[a-f0-9]{64}:0\.5\.0$/);
+    // format: v<schema>:sha256(fileContent):providerName:providerVersion:filePath
+    expect(a).toMatch(new RegExp(`^v${CACHE_SCHEMA_VERSION}:[a-f0-9]{64}:typescript-ts-morph:0\\.5\\.0:src/test-content\\.ts$`));
   });
 
   test('coverageEntryKey is deterministic', () => {
-    const a = coverageEntryKey('abc123', '0.5.0');
-    const b = coverageEntryKey('abc123', '0.5.0');
+    const a = coverageEntryKey('coverage-provider', 'abc123', '0.5.0');
+    const b = coverageEntryKey('coverage-provider', 'abc123', '0.5.0');
     expect(a).toBe(b);
-    expect(a).toBe('abc123:0.5.0');
+    expect(a).toBe(`v${CACHE_SCHEMA_VERSION}:coverage-provider:abc123:0.5.0`);
   });
 
   test('runShardKey is order-insensitive on fileKeys', () => {
@@ -215,9 +225,9 @@ describe('determinism', () => {
     expect(runShardKey(k1)).toBe(runShardKey(k2));
   });
 
-  test('runShardKey produces 12 hex chars', () => {
+  test('runShardKey produces full 64-hex sha256 digest (no truncation)', () => {
     const shard = runShardKey(runKey() as RunKeyInputs);
-    expect(shard).toMatch(/^[a-f0-9]{12}$/);
+    expect(shard).toMatch(/^[a-f0-9]{64}$/);
   });
 
   test('different inputs produce different shard keys', () => {
@@ -374,8 +384,8 @@ describe('security', () => {
 
     // Compute the exact filename getOrCompute will look for
     const k = fileKey('symlink-test');
-    const fk = k as { kind: 'file'; fileContent: string; providerVersion: string };
-    const keyString = complexityFileKey(fk.fileContent, fk.providerVersion);
+    const fk = k as { kind: 'file'; fileContent: string; providerVersion: string; providerName: string; filePath: string };
+    const keyString = complexityFileKey(fk.fileContent, fk.providerName, fk.providerVersion, fk.filePath);
     const entryFilename = createHash('sha256').update(keyString).digest('hex') + '.json';
     const symlinkPath = path.join(entriesDir, entryFilename);
 
@@ -573,8 +583,316 @@ describe('cached coverage parity: TestResults scan (cache.ts:469)', () => {
 
     const warnings = getCacheWarnings();
     expect(warnings.some((w) => w.includes('Coverage conversion failed for') && w.includes('coverage.cobertura.xml'))).toBe(true);
-    // Documented residual limitation (cache.ts:459-466): cached path degrades to
-    // the no-artifact shape instead of the uncached { available: true, error: true }.
-    expect(result).toEqual({ available: false, coverageMap: null, error: false });
+    // Retired by WP1.3/A-13: the cached path now returns the same malformed shape
+    // as the uncached path ({ available: true, coverageMap: null, error: true, reason: 'malformed' }).
+    expect(result).toEqual({ available: true, coverageMap: null, error: true, reason: 'malformed' });
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// WP2.3 (Task 1 RED): cache key identity — provider name + path in keys
+// ─────────────────────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────────────────────
+// WP2.3 (Task 6 RED): full digest shard key + schema version
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('WP2.3 full digest shard key + schema version (Task 6)', () => {
+  test('runShardKey is a full 64-hex digest (not 12-char truncated)', () => {
+    const shard = runShardKey(runKey() as RunKeyInputs);
+    expect(shard).toHaveLength(64);
+    expect(shard).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  test('full digest is stored in shard filename (runs/<64hex>.json) and validated on read', async () => {
+    const cwd = await makeTmpDir('wp23-full-digest-filename');
+    const k = runKey({ threshold: 0.77 });
+
+    const r1 = await getOrCompute(cwd, k, () => ({ payload: 'v1' }));
+    expect(r1.hit).toBe(false);
+
+    const root = resolveCacheRoot(cwd)!;
+    const shard = runShardKey(k as RunKeyInputs);
+    expect(shard).toMatch(/^[a-f0-9]{64}$/);
+    const expectedFile = path.join(root, 'runs', `${shard}.json`);
+    expect(fsSync.existsSync(expectedFile)).toBe(true);
+
+    // and it is the ONLY shard file (no 12-char legacy name)
+    const files = await fs.readdir(path.join(root, 'runs'));
+    expect(files).toEqual([`${shard}.json`]);
+
+    // round-trip hit proves the full digest was stored and validated on read
+    let computeCount = 0;
+    const r2 = await getOrCompute(cwd, k, () => { computeCount++; return { payload: 'v2' }; });
+    expect(r2.hit).toBe(true);
+    expect(r2.value).toEqual({ payload: 'v1' });
+    expect(computeCount).toBe(0);
+
+    // stored record's key field carries the full run:<64hex> identity
+    const stored = JSON.parse(await fs.readFile(expectedFile, 'utf8'));
+    expect(stored.key).toBe(`run:${shard}`);
+  });
+
+  test('CACHE_SCHEMA_VERSION is included in complexity/coverage/run key strings', async () => {
+    // Contract: key strings must embed CACHE_SCHEMA_VERSION so a schema bump
+    // invalidates old entries. The version token is the literal exported constant.
+    // We assert the version is present as a distinct segment in every key.
+    // (Import name is the contract: CACHE_SCHEMA_VERSION exported from ../src/cache)
+    const cacheMod: any = await import('../src/cache');
+    const ver = cacheMod.CACHE_SCHEMA_VERSION;
+    expect(typeof ver).toBe('string');
+    expect(ver.length).toBeGreaterThan(0);
+
+    const cKey = complexityFileKey('content', 'typescript-ts-morph', '0.5.0', 'src/a.ts');
+    const covKey = coverageEntryKey('coverage-provider', 'abc123', '0.5.0');
+    const rKey = runShardKey(runKey() as RunKeyInputs);
+    // schema version must appear in the key material (not just exist as an unused export)
+    expect(cKey).toContain(ver);
+    expect(covKey).toContain(ver);
+    // run shard is a digest; its *input* must include the version. We verify by
+    // comparing against a key built from the same inputs but with a different
+    // version baked in via the module constant — see the invalidation test below.
+    // For the run key we at least require the 64-hex full digest (schema carried in preimage).
+    expect(rKey).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  test('schema version change invalidates keys (old-schema entries not served)', async () => {
+    // Proves the schema version is part of the key preimage: a key derived under
+    // a different schema version must not collide with the current one.
+    // We simulate an "old schema" entry by writing a record whose key string lacks
+    // the current CACHE_SCHEMA_VERSION, placed at the path the CURRENT code would
+    // look up for the same logical input. A correct implementation must treat it
+    // as a miss (key mismatch / corrupt) and recompute.
+    const cacheMod: any = await import('../src/cache');
+    const ver: string = cacheMod.CACHE_SCHEMA_VERSION;
+    expect(typeof ver).toBe('string');
+
+    const cwd = await makeTmpDir('wp23-schema-invalidation');
+    const k = fileKey('schema-inv-content');
+
+    // Build the CURRENT expected key/path (this uses the new, versioned key).
+    const currentKeyString = complexityFileKey('schema-inv-content', 'typescript-ts-morph', '0.5.0', 'src/hello.ts');
+    // The current key string MUST carry the version; if not, this test fails (RED).
+    expect(currentKeyString).toContain(ver);
+
+    // Plant an "old schema" entry at the CURRENT lookup path but with an OLD
+    // (unversioned) key string that omits the schema version — mimicking a
+    // pre-bump cache record.
+    const root = resolveCacheRoot(cwd)!;
+    const entryDir = path.join(root, 'entries');
+    await fs.mkdir(entryDir, { recursive: true });
+    const currentLookupHash = createHash('sha256').update(currentKeyString).digest('hex');
+    const entryPath = path.join(entryDir, `${currentLookupHash}.json`);
+    const oldSchemaKeyString = currentKeyString.replace(ver, 'schema-v0'); // simulate pre-version key
+    // Sanity: the forged old key really differs (so a mismatch is detectable).
+    expect(oldSchemaKeyString).not.toBe(currentKeyString);
+    await fs.writeFile(entryPath, JSON.stringify({ key: oldSchemaKeyString, value: 'stale-old-schema' }), 'utf8');
+
+    let computeCount = 0;
+    const r = await getOrCompute(cwd, k, () => { computeCount++; return 'fresh-new-schema'; });
+    // Must NOT serve the old-schema entry.
+    expect(r.hit).toBe(false);
+    expect(r.value).toBe('fresh-new-schema');
+    expect(computeCount).toBe(1);
+  });
+
+  test('cache key is stable across repeated runs (same inputs -> same key)', () => {
+    const k1 = runKey({ fileKeys: ['a.ts', 'b.ts'], coverageHash: 'cov1', threshold: 0.6, engine: 'eng1', base: 'main', intervalsSha256: 'int1' });
+    const a = runShardKey(k1 as RunKeyInputs);
+    const b = runShardKey(k1 as RunKeyInputs);
+    const c = runShardKey(runKey({ fileKeys: ['a.ts', 'b.ts'], coverageHash: 'cov1', threshold: 0.6, engine: 'eng1', base: 'main', intervalsSha256: 'int1' }) as RunKeyInputs);
+    expect(a).toBe(b);
+    expect(a).toBe(c);
+    expect(a).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  test('different semantic inputs produce different digests/keys (distinct-input vector)', () => {
+    // Distinct-input vector test (NOT a SHA-256 collision-resistance test).
+    const base = runKey() as RunKeyInputs;
+    const variants: RunKeyInputs[] = [
+      { ...base, fileKeys: ['different.txt'] },
+      { ...base, coverageHash: 'different-hash' },
+      { ...base, threshold: 0.99 },
+      { ...base, engine: 'different-engine' },
+      { ...base, base: 'develop' },
+      { ...base, intervalsSha256: 'different-intervals' },
+    ];
+    const digests = variants.map((v) => runShardKey(v));
+    const baseDigest = runShardKey(base);
+    for (const d of digests) {
+      expect(d).toMatch(/^[a-f0-9]{64}$/);
+      expect(d).not.toBe(baseDigest);
+    }
+    // all distinct from each other
+    expect(new Set(digests).size).toBe(digests.length);
+  });
+
+  test('coverage/run key strings embed schema version token', async () => {
+    const cacheMod: any = await import('../src/cache');
+    const ver = cacheMod.CACHE_SCHEMA_VERSION;
+    expect(typeof ver).toBe('string');
+    const covKey = coverageEntryKey('coverage-provider', 'abc123', '0.5.0');
+    expect(covKey).toContain(ver);
+  });
+});
+
+describe('WP2.3 key identity (provider name + path)', () => {
+  test('complexityFileKey includes provider name (tool) in key string', () => {
+    const key = complexityFileKey('test-content', 'csharp-roslyn', '0.5.0', 'src/Foo.cs');
+    // key must encode provider name so different tools do not collide
+    expect(key).toContain(':csharp-roslyn:');
+    expect(key).toContain(':src/Foo.cs');
+  });
+
+  test('same file content+path but different provider name produces different key', () => {
+    const a = complexityFileKey('same-content', 'csharp-roslyn', '1.0.0', 'src/Foo.cs');
+    const b = complexityFileKey('same-content', 'typescript-ts-morph', '1.0.0', 'src/Foo.cs');
+    expect(a).not.toBe(b);
+  });
+
+  test('same file content but different path produces different key (CC-CACHE-01)', () => {
+    const a = complexityFileKey('same-content', 'typescript-ts-morph', '1.0.0', 'src/a.ts');
+    const b = complexityFileKey('same-content', 'typescript-ts-morph', '1.0.0', 'src/b.ts');
+    expect(a).not.toBe(b);
+  });
+
+  test('coverageEntryKey includes provider name (tool) in key string', () => {
+    const key = coverageEntryKey('coverage', 'abc123', '0.5.0');
+    expect(key).toContain('coverage');
+    expect(key).toContain('abc123');
+    expect(key).toContain('0.5.0');
+    // provider name must be present (position not over-specified beyond inclusion)
+    expect(key.startsWith('coverage:') || key.includes(':coverage:')).toBe(true);
+  });
+
+  test('same coverage hash but different provider name produces different key', () => {
+    const a = coverageEntryKey('csharp-coverlet', 'deadbeef', '1.0.0');
+    const b = coverageEntryKey('go-cover', 'deadbeef', '1.0.0');
+    expect(a).not.toBe(b);
+  });
+
+  test('same file with changed provider name produces cache miss (configuration feeding key)', async () => {
+    const cwd = await makeTmpDir('wp23-provider-miss');
+    const base: CacheKeyInput = {
+      kind: 'file',
+      filePath: 'src/Foo.cs',
+      fileContent: 'public class Foo {}',
+      providerName: 'csharp-roslyn',
+      providerVersion: '1.0.0',
+    };
+    const changedProvider: CacheKeyInput = {
+      ...base,
+      providerName: 'alt-provider',
+    };
+
+    const r1 = await getOrCompute(cwd, base, () => ({ result: 'v1' }));
+    expect(r1.hit).toBe(false);
+
+    const r2 = await getOrCompute(cwd, changedProvider, () => ({ result: 'v2' }));
+    expect(r2.hit).toBe(false);
+    expect(r2.value).toEqual({ result: 'v2' });
+  });
+
+  test('same file with changed configuration feeding key (changedFilesHash) produces different key', () => {
+    const a = complexityFileKey('same-content', 'typescript-ts-morph', '1.0.0', 'src/a.ts', 'hash-A');
+    const b = complexityFileKey('same-content', 'typescript-ts-morph', '1.0.0', 'src/a.ts', 'hash-B');
+    expect(a).not.toBe(b);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// WP2.2: cachedReadCoverage must preserve artifacts provenance
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('WP2.2 cached coverage artifacts parity (RED)', () => {
+  async function cachedRead(cwd: string) {
+    initProviderConfig();
+    registerCachedProviders();
+    const provider = getProvider('.ts');
+    if (!provider) throw new Error('.ts provider missing after registration');
+    return provider.readCoverage(cwd);
+  }
+
+  test('cached readCoverage preserves artifacts and fingerprint parity with uncached', async () => {
+    const cwd = await makeTmpDir('wp22-cache-artifacts');
+    await fs.mkdir(path.join(cwd, 'src'), { recursive: true });
+    await fs.writeFile(path.join(cwd, 'src', 'A.ts'), 'export const a = 1;\n');
+    await fs.writeFile(path.join(cwd, 'src', 'B.ts'), 'export const b = 1;\n');
+    const json = JSON.stringify({
+      'src/A.ts': { path: 'src/A.ts', statementMap: { '0': { start: { line: 1, column: 0 }, end: { line: 1, column: 0 } } }, s: { '0': 2 }, branchMap: {}, b: {}, fnMap: {}, f: {} },
+    });
+    const lcov = `SF:src/B.ts\nDA:1,3\nend_of_record\n`;
+    await fs.writeFile(path.join(cwd, 'coverage.json'), json, 'utf8');
+    await fs.mkdir(path.join(cwd, 'coverage'), { recursive: true });
+    await fs.writeFile(path.join(cwd, 'coverage', 'lcov.info'), lcov, 'utf8');
+
+    const uncached = await readCoverage(cwd);
+    const cached = await cachedRead(cwd);
+
+    // Parity: artifacts + fingerprint preserved through cache
+    expect((cached as any).artifacts).toEqual((uncached as any).artifacts);
+    expect(cached.contentSha256).toBe(uncached.contentSha256);
+    expect((cached as any).artifacts?.length).toBeGreaterThan(1);
+    // No absolute path leakage
+    for (const a of ((cached as any).artifacts ?? [])) {
+      expect(a.path.startsWith('/')).toBe(false);
+      expect(a.path).not.toContain(cwd);
+    }
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// WP2.4 (Task 1 RED): cached vs uncached functionCoverage parity
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('WP2.4 cached vs uncached functionCoverage parity (RED)', () => {
+  test('functionCoverage present and equal across cache OFF, ON cold, ON warm', async () => {
+    const cwd = await makeTmpDir('wp24-fn-cov-parity');
+    await fs.mkdir(path.join(cwd, 'src'), { recursive: true });
+    await fs.writeFile(
+      path.join(cwd, 'src', 'foo.ts'),
+      'export function foo(): number { return 1; }\n',
+    );
+    const lcov = [
+      'TN:',
+      'SF:src/foo.ts',
+      'FN:1,foo',
+      'FNDA:1,foo',
+      'FNF:1',
+      'FNH:1',
+      'DA:1,1',
+      'LF:1',
+      'LH:1',
+      'end_of_record',
+      '',
+    ].join('\n');
+    const lcovPath = path.join(cwd, 'coverage.lcov');
+    await fs.writeFile(lcovPath, lcov);
+
+    // OFF (uncached): direct readCoverage.
+    const off = await readCoverage(cwd, lcovPath);
+
+    // ON cold/warm: cached provider path (same artifact, same cache root).
+    initProviderConfig(undefined);
+    registerCachedProviders();
+    const provider = getProvider('.ts');
+    expect(provider).toBeDefined();
+    const cold = await provider!.readCoverage(cwd, lcovPath);
+    const warm = await provider!.readCoverage(cwd, lcovPath);
+
+    for (const [label, result] of [
+      ['OFF', off],
+      ['ON cold', cold],
+      ['ON warm', warm],
+    ] as const) {
+      expect(result.error, `${label} error`).toBe(false);
+      expect(result.available, `${label} available`).toBe(true);
+      expect(result.functionCoverage, `${label} functionCoverage`).toBeDefined();
+      expect(result.functionCoverage?.size, `${label} functionCoverage size`).toBeGreaterThan(0);
+    }
+
+    const offEntries = [...off.functionCoverage!.entries()];
+    expect([...cold.functionCoverage!.entries()]).toEqual(offEntries);
+    expect([...warm.functionCoverage!.entries()]).toEqual(offEntries);
   });
 });

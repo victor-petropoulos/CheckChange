@@ -157,7 +157,7 @@ describe('auto-cache gate matrix (T1, plan 2026-12-21-auto-cache.md task 3)', ()
         // Default-on: write-through lands in the override dir; the self-ignoring
         // .gitignore is written in the PARENT dir of the root (T2, cache.ts:207-239).
         const r1 = await getOrCompute(process.cwd(), {
-          kind: 'coverage', coverageHash: 't3-default-on', providerVersion: '0.5.14',
+          kind: 'coverage', coverageHash: 't3-default-on', providerName: 'coverage-provider', providerVersion: '0.5.14',
         }, () => ({ marker: 'default-on' }));
         expect(r1.hit).toBe(false);
         expect(r1.value).toEqual({ marker: 'default-on' });
@@ -169,7 +169,7 @@ describe('auto-cache gate matrix (T1, plan 2026-12-21-auto-cache.md task 3)', ()
         // --no-cache gate does NOT gate root resolution (orthogonal): the
         // override dir is still honored by resolveCacheRoot.
         const r2 = await getOrCompute(process.cwd(), {
-          kind: 'coverage', coverageHash: 't3-no-cache', providerVersion: '0.5.14',
+          kind: 'coverage', coverageHash: 't3-no-cache', providerName: 'coverage-provider', providerVersion: '0.5.14',
         }, () => ({ marker: 'no-cache' }));
         expect(r2.value).toEqual({ marker: 'no-cache' });
       });

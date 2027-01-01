@@ -62,7 +62,13 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-const KEY = { kind: 'file', fileContent: 'gitignore-self-write', providerVersion: '0.5.14' } as const;
+const KEY = {
+  kind: 'file',
+  fileContent: 'gitignore-self-write',
+  providerName: 'typescript-ts-morph',
+  providerVersion: '0.5.14',
+  filePath: 'src/gitignore-self-write.ts',
+} as const;
 
 function gitignorePath(): string {
   // Default root = realpath(cwd)/.checkchange/cache → the .gitignore lives in

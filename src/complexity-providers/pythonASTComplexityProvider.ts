@@ -3,6 +3,7 @@ import { basename, relative } from 'node:path';
 import type { ComplexityInfo, MeasurementProvenance } from '../complexity.ts';
 import type { TraceRun } from '../execute.js';
 import { readCoverage, type CoverageResult } from '../coverage.js';
+import { sanitizeParseMessage, type ParseFailure } from '../parse-failures.js';
 
 // ponytail: `as const` is deliberately NOT used — ComplexityInfo.provenance is a
 // mutable optional field, and a readonly const would not assign cleanly.
@@ -14,14 +15,14 @@ const PYTHON_AST_PROVENANCE = {
 
 export interface PythonASTComplexityProvider {
   extensions: string[];
-  collectComplexity: (cwd: string, _trace?: TraceRun, changedFiles?: ReadonlySet<string>) => Promise<ComplexityInfo[]>;
+  collectComplexity: (cwd: string, _trace?: TraceRun, changedFiles?: ReadonlySet<string>, parseFailures?: ParseFailure[]) => Promise<ComplexityInfo[]>;
   describe(): string;
   readCoverage: (cwd: string, file?: string) => Promise<CoverageResult>;
 }
 
 export const pythonASTComplexityProvider: PythonASTComplexityProvider = {
   extensions: ['.py'],
-  collectComplexity: (cwd: string, _trace?: TraceRun, changedFiles?: ReadonlySet<string>): Promise<ComplexityInfo[]> => {
+  collectComplexity: (cwd: string, _trace?: TraceRun, changedFiles?: ReadonlySet<string>, parseFailures?: ParseFailure[]): Promise<ComplexityInfo[]> => {
     return new Promise((resolve) => {
 try {
          // Find all Python files in the cwd, pruning node_modules and .git directories
@@ -106,13 +107,13 @@ def main():
         with open(filename, 'r') as f:
             content = f.read()
     except Exception as e:
-        print(json.dumps([]))
+        print(json.dumps({'__parseError__': True, 'category': 'unreadable', 'message': str(e)}))
         return
 
     try:
         tree = ast.parse(content)
-    except SyntaxError:
-        print(json.dumps([]))
+    except SyntaxError as e:
+        print(json.dumps({'__parseError__': True, 'category': 'syntax-error', 'message': str(e)}))
         return
 
     results = []
@@ -140,18 +141,63 @@ def main():
 if __name__ == '__main__':
     main()
 `;
-          const cmdResult = spawnSync('python3', ['-c', pythonScript, file], { encoding: 'utf8' });
+          // S3: bound stdout/stderr capture (parity with WP1.4 C# bounds); a
+          // pathological file must not exhaust memory. maxBuffer exceeded sets
+          // cmdResult.error (ENOBUFS), handled below as provider-crash.
+          const cmdResult = spawnSync('python3', ['-c', pythonScript, file], { encoding: 'utf8', timeout: 30_000, maxBuffer: 10 * 1024 * 1024 });
 
+          const pushFailure = (category: ParseFailure['category'], message: string) => {
+            if (parseFailures) {
+              parseFailures.push({
+                file: rel,
+                language: 'python',
+                provider: 'python stdlib ast',
+                category,
+                message: sanitizeParseMessage(message, cwd),
+              });
+            }
+          };
+
+          if (cmdResult.error) {
+            const code = (cmdResult.error as { code?: string }).code;
+            // spawnSync sets both error (ETIMEDOUT) and status === null on timeout.
+            const category = code === 'ETIMEDOUT' ? 'timeout' : code === 'ENOENT' ? 'missing-dependency' : 'provider-crash';
+            pushFailure(category, cmdResult.error.message);
+            continue;
+          }
+          if (cmdResult.status === null) {
+            pushFailure('timeout', `python3 timed out or was killed (signal ${cmdResult.signal ?? 'unknown'})`);
+            continue;
+          }
           if (cmdResult.status !== 0) {
-            // If there's an error, skip this file
+            pushFailure('provider-crash', `python3 exited ${cmdResult.status}: ${(cmdResult.stderr ?? '').trim().slice(0, 500)}`);
             continue;
           }
 
-          let parsed: ComplexityInfo[] = [];
+          let parsed: ComplexityInfo[] | { __parseError__: boolean; category: string; message: string };
           try {
             parsed = JSON.parse(cmdResult.stdout);
           } catch {
-            // If parsing fails, skip this file
+            pushFailure('provider-crash', `python3 stdout was not JSON: ${cmdResult.stdout.slice(0, 200)}`);
+            continue;
+          }
+          if (!Array.isArray(parsed)) {
+            // S4: validate the non-array envelope before trusting it — anything
+            // else (missing fields, unknown category, null) is a provider crash.
+            const allowedCategories: readonly ParseFailure['category'][] = [
+              'syntax-error', 'provider-crash', 'timeout', 'missing-dependency', 'unreadable',
+            ];
+            const env = parsed as unknown;
+            if (
+              env !== null && typeof env === 'object' &&
+              typeof (env as { message?: unknown }).message === 'string' &&
+              allowedCategories.includes((env as { category?: unknown }).category as ParseFailure['category'])
+            ) {
+              const e = env as { category: ParseFailure['category']; message: string };
+              pushFailure(e.category, e.message);
+            } else {
+              pushFailure('provider-crash', 'python3 returned an invalid parse-error envelope');
+            }
             continue;
           }
 

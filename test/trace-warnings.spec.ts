@@ -70,6 +70,9 @@ describe('complexity fallback — trace present', () => {
     expect(warning).toBeDefined();
     expect(warning!.message).toContain('failed to parse');
     expect(warning!.message).toContain('syntax error');
+    // S1: warning carries the repo-relative path, never the absolute one.
+    expect(warning!.message).toContain('failed to parse ../fake/file.ts, skipping:');
+    expect(warning!.message).not.toMatch(/(^|\s)\/fake\/file\.ts/);
     expect(warning!.correlationId).toBe(trace.correlationId);
 
     // console.error NOT called (trace captured the warning)

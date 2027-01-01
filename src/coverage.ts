@@ -17,13 +17,31 @@ import type { TraceRun } from './execute.js';
 // Provenance for the coverage lineage stage: artifact parser from the core package.
 export const coverageProvenance = { tool: '@barney-media/crap-typescript-core', version: '0.5.0' } as const;
 
+export interface CoverageArtifactProvenance {
+  /** Repo-relative, forward-slash path of the contributing coverage artifact. */
+  path: string;
+  /** SHA-256 hex of the artifact bytes as read. */
+  sha256: string;
+}
+
 export interface CoverageResult {
   available: boolean;
   coverageMap: CoverageMap | null;
   error: boolean;
   reason?: string;
-  /** SHA-256 hex of the coverage artifact bytes as read (present only on a successful read). */
+  /**
+   * SHA-256 hex lineage identity (present only on a successful read). For a
+   * single contributing artifact this is the artifact's raw-bytes hash; for
+   * multiple artifacts it is `sha256(JSON.stringify(sortedArtifacts))` — the
+   * deterministic fingerprint over the complete normalized input set.
+   */
   contentSha256?: string;
+  /**
+   * Provenance for every contributing artifact, sorted by `path` then `sha256`.
+   * Duplicates are represented once per copy; malformed artifacts contribute
+   * nothing. Paths are repo-relative and forward-slash.
+   */
+  artifacts?: CoverageArtifactProvenance[];
   /**
    * FN/FNDA function hits from an LCOV artifact, keyed by the same normalized
    * path as `coverageMap`. Diagnostic only — no attribution, CRAP, or gate
@@ -91,6 +109,7 @@ async function convertPythonCoverageToJson(inputPath: string, cwd: string): Prom
         cwd,
         encoding: 'utf8',
         timeout: 30000,
+        maxBuffer: 100_000_000,
       });
       if (result.status === 0) {
         // Verify output was created and is valid
@@ -268,7 +287,8 @@ async function transformPythonCoverageToIstanbul(pythonJsonPath: string, cwd: st
       istanbulCoverage[absPath] = assembleIstanbulFileCoverage(pythonFileData);
     }
     
-    await import('node:fs/promises').then(fs => fs.writeFile(outputPath, JSON.stringify(istanbulCoverage)));
+    // Fail closed ('wx') if the random temp name is already held; the catch unlinks and returns null.
+    await import('node:fs/promises').then(fs => fs.writeFile(outputPath, JSON.stringify(istanbulCoverage), { flag: 'wx' }));
     return outputPath;
   } catch {
     try {
@@ -353,18 +373,22 @@ function rebaseCoverageKey(key: string, cwd: string): string {
 
 type CoverageEntry = CoverageMap extends Map<string, infer V> ? V : never;
 type StatementUnit = CoverageEntry['statements'][number];
+type BranchUnit = CoverageEntry['branches'][number];
+type FunctionUnit = CoverageEntry['functions'][number];
 
 /**
  * Union two coverage maps by file path — the seam a Cobertura artifact and an
  * LCOV artifact feed (parseCoberturaContent + parseLcovContent).
  *
- * A path in only one map is carried through unchanged. A path in both has its
- * statements concatenated and then deduped by start line, keeping the MAX hits:
- * both formats report one statement per source line, so the same line reported
- * twice is one statement, and the higher count is the honest one. Branch and
- * function units are concatenated without dedupe — Cobertura never populates
- * them, and this keeps the seam a plain union rather than a guess about which
- * side is authoritative.
+ * A path in only one map is carried through unchanged. A path in both is
+ * merged by full statement identity — the start/end line-column span
+ * (istanbul-lib-coverage `keyFromLoc`), never start line alone — so distinct
+ * statements on one line both survive. Matching spans SUM hits (upstream
+ * semantics: 2 + 5 -> 7; a duplicate artifact sums once per copy); different
+ * spans are unioned. Branches dedupe by span with element-wise hit sums over
+ * the union of indices; functions dedupe by span, keeping the deterministic
+ * canonical entry. Emitted units are ordered by span, independent of input
+ * artifact order.
  *
  * KEY MATCHING IS CASE-INSENSITIVE. The parsers disagree on casing for the same
  * file: `parseCoverageReport` (Istanbul) lowercases the whole absolute path,
@@ -427,28 +451,155 @@ export function mergeFunctionCoverageMaps(a: Map<string, FunctionHits[]>, b: Map
   return merged;
 }
 
+/** Deterministic artifact order: path, then sha256. */
+function compareArtifacts(a: CoverageArtifactProvenance, b: CoverageArtifactProvenance): number {
+  return a.path.localeCompare(b.path) || a.sha256.localeCompare(b.sha256);
+}
+
+/** Deterministic order of two sorted artifact lists (lexicographic, shorter first). */
+function compareArtifactLists(a: CoverageArtifactProvenance[], b: CoverageArtifactProvenance[]): number {
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    const c = compareArtifacts(a[i]!, b[i]!);
+    if (c !== 0) return c;
+  }
+  return a.length - b.length;
+}
+
+/**
+ * Compose multiple coverage read results into one `CoverageResult`.
+ *
+ * Filters to successful results that produced a map; sorts their artifact
+ * provenance records by path then sha256; reduces the maps with
+ * `mergeCoverageMaps` and `mergeFunctionCoverageMaps` in that deterministic
+ * artifact order, so input order never decides the outcome. Every contributing
+ * artifact is represented, duplicates included (a duplicate artifact sums its
+ * hits once per copy).
+ *
+ * Fingerprint: one contributing artifact keeps its own raw-bytes sha256;
+ * multiple artifacts get `sha256(JSON.stringify(sortedArtifacts))`.
+ * Inputs are never mutated.
+ */
+export function mergeCoverageResults(results: CoverageResult[]): CoverageResult {
+  const contributing = results.filter((r) => !r.error && r.coverageMap !== null);
+  if (contributing.length === 0) {
+    return { available: false, coverageMap: null, error: false };
+  }
+  // Copy artifact records so sorting never mutates input arrays/records.
+  const entries = contributing.map((result) => ({
+    result,
+    artifacts: (result.artifacts ?? [])
+      .map((a) => ({ path: a.path, sha256: a.sha256 }))
+      .sort(compareArtifacts),
+  }));
+  entries.sort((a, b) => compareArtifactLists(a.artifacts, b.artifacts));
+
+  const first = entries[0]!;
+  let mergedMap: CoverageMap = first.result.coverageMap!;
+  let mergedFunctionCoverage: Map<string, FunctionHits[]> | null = null;
+  const artifacts: CoverageArtifactProvenance[] = [];
+  // Merge every entry after the first by POSITION (not object identity): a
+  // duplicate result object supplied twice must still sum its hits twice.
+  entries.forEach(({ result, artifacts: own }, index) => {
+    if (index > 0) {
+      mergedMap = mergeCoverageMaps(mergedMap, result.coverageMap!);
+    }
+    if (result.functionCoverage && result.functionCoverage.size > 0) {
+      mergedFunctionCoverage = mergedFunctionCoverage === null
+        ? result.functionCoverage
+        : mergeFunctionCoverageMaps(mergedFunctionCoverage, result.functionCoverage);
+    }
+    artifacts.push(...own);
+  });
+  artifacts.sort(compareArtifacts);
+
+  const out: CoverageResult = { available: true, coverageMap: mergedMap, error: false };
+  if (artifacts.length > 0) out.artifacts = artifacts;
+  if (artifacts.length === 1) {
+    out.contentSha256 = artifacts[0]!.sha256;
+  } else if (artifacts.length > 1) {
+    out.contentSha256 = createHash('sha256').update(JSON.stringify(artifacts)).digest('hex');
+  } else {
+    const firstSha = entries.find((e) => e.result.contentSha256 !== undefined)?.result.contentSha256;
+    if (firstSha !== undefined) out.contentSha256 = firstSha;
+  }
+  if (mergedFunctionCoverage !== null) out.functionCoverage = mergedFunctionCoverage;
+  return out;
+}
+
+/** Full start/end line-column span identity (upstream `keyFromLoc`). */
+function spanKey(span: StatementUnit['span']): string {
+  const { startLine, startColumn, endLine, endColumn } = span;
+  return `${startLine}:${startColumn}-${endLine}:${endColumn}`;
+}
+
+/** Compare spans by start line, start column, end line, end column. */
+function compareSpan(a: StatementUnit['span'], b: StatementUnit['span']): number {
+  return (
+    a.startLine - b.startLine ||
+    a.startColumn - b.startColumn ||
+    a.endLine - b.endLine ||
+    a.endColumn - b.endColumn
+  );
+}
+
+/** Canonical metadata used as the deterministic tie-break for same-span functions. */
+function compareFunctionMetadata(a: FunctionUnit, b: FunctionUnit): number {
+  const span = compareSpan(a.span, b.span);
+  if (span !== 0) return span;
+  const aDecl = a.declarationStart;
+  const bDecl = b.declarationStart;
+  const declLine = (aDecl?.line ?? Number.MAX_SAFE_INTEGER) - (bDecl?.line ?? Number.MAX_SAFE_INTEGER);
+  if (declLine !== 0) return declLine;
+  const declColumn = (aDecl?.column ?? Number.MAX_SAFE_INTEGER) - (bDecl?.column ?? Number.MAX_SAFE_INTEGER);
+  if (declColumn !== 0) return declColumn;
+  const aText = `${a.name ?? ''}\u0000${a.spanSource ?? ''}`;
+  const bText = `${b.name ?? ''}\u0000${b.spanSource ?? ''}`;
+  return aText < bText ? -1 : aText > bText ? 1 : 0;
+}
+
 function mergeFileCoverage(a: CoverageEntry, b: CoverageEntry): CoverageEntry {
-  // Map preserves first-seen line order; the unit stored for a line is the max-hits one.
-  const byLine = new Map<number, StatementUnit>();
-  for (const unit of [...a.statements, ...b.statements]) {
-    const seen = byLine.get(unit.span.startLine);
-    if (seen === undefined || unit.hits > seen.hits) {
-      byLine.set(unit.span.startLine, unit);
+  // Statements: full-span identity, SUM hits for matching spans, union otherwise.
+  const byStatementSpan = new Map<string, StatementUnit>();
+  const statements = [...a.statements, ...b.statements].sort((x, y) => compareSpan(x.span, y.span));
+  for (const unit of statements) {
+    const key = spanKey(unit.span);
+    const seen = byStatementSpan.get(key);
+    if (seen === undefined) {
+      byStatementSpan.set(key, { ...unit, span: { ...unit.span }, hits: unit.hits });
+    } else {
+      byStatementSpan.set(key, { ...seen, hits: seen.hits + unit.hits });
     }
   }
-  // Dedupe functions by span (one canonical entry per span, matching istanbul.js):
+  // Branches: full-span identity, element-wise hit sum over the union of indices.
+  const byBranchSpan = new Map<string, BranchUnit>();
+  const branches = [...a.branches, ...b.branches].sort((x, y) => compareSpan(x.span, y.span));
+  for (const unit of branches) {
+    const key = spanKey(unit.span);
+    const seen = byBranchSpan.get(key);
+    if (seen === undefined) {
+      byBranchSpan.set(key, { ...unit, span: { ...unit.span }, hits: [...unit.hits] });
+    } else {
+      const length = Math.max(seen.hits.length, unit.hits.length);
+      const hits = Array.from({ length }, (_, i) => (seen.hits[i] ?? 0) + (unit.hits[i] ?? 0));
+      byBranchSpan.set(key, { ...seen, hits });
+    }
+  }
+  // Functions dedupe by span, keeping the deterministic canonical entry:
   // merging two views of the same Python run (.coverage + coverage.xml) otherwise
   // duplicates every fnMap span, which coverageForMethods treats as fnmap_conflict.
-  const byFnSpan = new Map<string, CoverageEntry['functions'][number]>();
-  for (const fn of [...a.functions, ...b.functions]) {
-    const { startLine, startColumn, endLine, endColumn } = fn.span;
-    const key = `${startLine}:${startColumn}-${endLine}:${endColumn}`;
-    if (!byFnSpan.has(key)) byFnSpan.set(key, fn);
+  const byFunctionSpan = new Map<string, FunctionUnit>();
+  const functions = [...a.functions, ...b.functions].sort(compareFunctionMetadata);
+  for (const fn of functions) {
+    const key = spanKey(fn.span);
+    if (!byFunctionSpan.has(key)) {
+      byFunctionSpan.set(key, { ...fn, span: { ...fn.span } });
+    }
   }
   return {
-    statements: [...byLine.values()],
-    branches: [...a.branches, ...b.branches],
-    functions: [...byFnSpan.values()]
+    statements: [...byStatementSpan.values()],
+    branches: [...byBranchSpan.values()],
+    functions: [...byFunctionSpan.values()]
   };
 }
 
@@ -578,12 +729,13 @@ export function scanCoberturaUnderTestResults(cwd: string): string | null {
  * source line (`mergeFileCoverage`), which is the honest value when two tools
  * instrument the same line.
  *
- * @lineage `contentSha256` is the hash of the FIRST artifact that produced a map
- * (scan order), NOT of the merged result. `CoverageResult` carries a single hash
- * and `src/evidence.ts:439` consumes it as the coverage lineage input, so the
- * merged-map lineage stays per-artifact and is NOT a digest of the union. Any
- * future consumer needing full-merge lineage must widen `CoverageResult` (a
- * separate, schema-touching change) rather than silently reinterpreting this one.
+ * @lineage Every contributing artifact is recorded in `artifacts` (repo-relative
+ * forward-slash path + raw-bytes sha256, sorted by path then sha256). For one
+ * contributing artifact `contentSha256` stays that artifact's raw-bytes hash;
+ * for multiple artifacts it is `sha256(JSON.stringify(sortedArtifacts))` — the
+ * deterministic fingerprint over the complete normalized input set, independent
+ * of discovery order. Malformed artifacts contribute nothing. See
+ * `mergeCoverageResults`.
  *
  * Malformed taxonomy is unchanged: if >=1 candidate was READABLE but none parsed,
  * this returns `{ available:true, error:true, reason:'malformed' }` exactly as
@@ -600,9 +752,7 @@ export async function readCoverage(cwd: string, coverageFile?: string, trace?: T
   // coverageFiles deduped in builtin order. EVERY readable candidate is parsed;
   // the maps are accumulated and reduced at the end (see @lineage above).
   let artifactFound = false;
-  let mergedMap: CoverageMap | null = null;
-  let mergedFunctionCoverage: Map<string, FunctionHits[]> | null = null;
-  let mergedSha256: string | undefined;
+  const successful: CoverageResult[] = [];
   const registry = providerRegistry();
   const coverageCandidates = registry
     ? [...new Set([...registry.values()].flatMap((r) => r.coverageFiles))]
@@ -618,16 +768,7 @@ export async function readCoverage(cwd: string, coverageFile?: string, trace?: T
       const result = await readCoverageFile(filePath, cwd, false);
       // Conversion/read succeeded — ACCUMULATE, never return early
       if (!result.error) {
-        if (result.coverageMap) {
-          mergedMap = mergedMap === null ? result.coverageMap : mergeCoverageMaps(mergedMap, result.coverageMap);
-          // First artifact that produced a map owns the reported lineage hash
-          if (mergedSha256 === undefined) mergedSha256 = result.contentSha256;
-        }
-        if (result.functionCoverage && result.functionCoverage.size > 0) {
-          mergedFunctionCoverage = mergedFunctionCoverage === null
-            ? result.functionCoverage
-            : mergeFunctionCoverageMaps(mergedFunctionCoverage, result.functionCoverage);
-        }
+        if (result.coverageMap) successful.push(result);
         continue;
       }
       // Conversion/read failed - warn and continue to next candidate
@@ -649,11 +790,8 @@ export async function readCoverage(cwd: string, coverageFile?: string, trace?: T
   // test/coverage-cobertura-routing.test.ts:244 pins still holds. Placed before
   // the scan (not after) because the scan's own result must never displace a map
   // the literals already produced.
-  if (mergedMap !== null) {
-    const out: CoverageResult = { available: true, coverageMap: mergedMap, error: false };
-    if (mergedSha256 !== undefined) out.contentSha256 = mergedSha256;
-    if (mergedFunctionCoverage !== null) out.functionCoverage = mergedFunctionCoverage;
-    return out;
+  if (successful.length > 0) {
+    return mergeCoverageResults(successful);
   }
 
   // 2b. Scan fallback for Coverlet: `dotnet test --collect:"XPlat Code Coverage"`
@@ -903,7 +1041,17 @@ async function readCoverageFile(
       normalizedFunctionCoverage.set(rebaseCoverageKey(key, cwd), value);
     }
     // Lineage input identity: hash of the artifact bytes actually read (in hand, no new reads)
-    const result: CoverageResult = { available: true, coverageMap: normalizedCoverageMap, error: false, contentSha256: createHash('sha256').update(content).digest('hex') };
+    const sha256 = createHash('sha256').update(content).digest('hex');
+    // Provenance path is repo-relative and forward-slash; for converted Python
+    // artifacts this is the ORIGINAL input path, never the temp file.
+    const artifactPath = path.relative(cwd, path.resolve(cwd, coveragePath)).split(path.sep).join('/');
+    const result: CoverageResult = {
+      available: true,
+      coverageMap: normalizedCoverageMap,
+      error: false,
+      contentSha256: sha256,
+      artifacts: [{ path: artifactPath, sha256 }],
+    };
     if (normalizedFunctionCoverage.size > 0) result.functionCoverage = normalizedFunctionCoverage;
     return result;
   } catch {

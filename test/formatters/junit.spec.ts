@@ -75,3 +75,18 @@ it('counts failures across multiple WARN results, skipped count includes NOT_EVA
     expect(out).toContain('skipped="1"');
   });
 });
+
+describe('formatJUnit parse-failure XML safety', () => {
+  it('strips XML-invalid control chars from parse failure messages (S5)', () => {
+    const base = fixture();
+    const out = formatJUnit({
+      ...base,
+      diagnostics: {
+        parseFailures: [{ file: 'src/a.ts', language: 'typescript', provider: 'p', category: 'syntax-error', message: 'bad\u0000char\u0007' }],
+      },
+    } as Parameters<typeof formatJUnit>[0], { cwd: '' });
+    expect(out).not.toContain('\u0000');
+    expect(out).not.toContain('\u0007');
+    expect(out).toContain('bad\uFFFDchar\uFFFD');
+  });
+});

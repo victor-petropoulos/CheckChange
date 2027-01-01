@@ -304,6 +304,7 @@ interface EvidenceOutputShape {
   diagnostics?: {
     quality?: { complexity?: string; coverage?: string };
     lineage?: { stage: string; inputs: Record<string, unknown> }[];
+    parseFailures?: { file: string; category: string; message: string }[];
   };
 }
 
@@ -389,6 +390,15 @@ export function formatOutput(
     // no degradation code exists, so a native TypeScript run is unchanged.
     for (const code of degradationCodes(output)) {
       console.error(`Warning: complexity measurement degraded (${code}) — results are approximate`);
+    }
+    const parseFailures = output.diagnostics?.parseFailures ?? [];
+    if (parseFailures.length > 0) {
+      console.error(`Warning: ${parseFailures.length} changed file(s) failed to parse — analysis is incomplete`);
+      if (opts.verbose) {
+        for (const pf of parseFailures) {
+          console.error(`[verbose] parse failure (${pf.category}) ${pf.file}: ${pf.message}`);
+        }
+      }
     }
   }
   if (output.analysisStatus === 'FAILED') {

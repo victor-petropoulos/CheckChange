@@ -57,6 +57,13 @@ const CHECK_HELP_LIVE_HEAD = [
   '  --no-log                 Do not write the .checkchange/ run log (default: logging on)',
   '  --log-max <bytes>        Cap one run log file; oversized reports are logged as a stub (default: no cap)',
   '  --log-retention <N>      Keep at most N run logs, pruning the oldest after a write (default: unlimited)',
+  '',
+  'Auto-coverage (default when no coverage file/artifact supplied):',
+  '  trigger: !coverageFile && !noAutoCoverage && !coverageArtifactExists',
+  '  runs repo\'s own test runner (builtin allowlist only); 120s timeout (COV_TIMEOUT)',
+  '  non-zero exit → hint + continue (silent failure); artifacts merge via mergeCoverageMaps',
+  '  test runs inherit default env (HARDENED_CHILD_ENV only for git probes/provider tools)',
+  '  --no-auto-coverage disables it',
 ].join('\n');
 
 describe('INV-HELP-01: subcommand --help exits 0 with Usage:', () => {
@@ -276,8 +283,7 @@ describe('INV-HELP-07/08: check --help anti-drift fixture', () => {
   test('check --help options head is byte-identical to the pinned live fixture', () => {
     const { status, stdout } = runCli(['check', '--help']);
     expect(status, 'exit code of `check --help`').toBe(0);
-    const head = stdout.split('\n').slice(0, 17).join('\n');
-    expect(head).toBe(CHECK_HELP_LIVE_HEAD);
+    const head = stdout.split('\n').slice(0, 24).join('\n');    expect(head).toBe(CHECK_HELP_LIVE_HEAD);
   });
 });
 
@@ -480,6 +486,9 @@ const PREPARE_REPO_HELP_EXACT = [
   'Exit codes:',
   '  0  dry-run plan printed OR full success',
   '  1  partial/unfixable install or verify, approval denied, no-TTY refusal',
+  '',
+  'Install safety:',
+  '  60s install timeout (INSTALL_TIMEOUT_MS); package-manager binary allowlist; sudo rejected',
   '',
   'Examples:',
   '  checkchange prepare-repo --dry-run --json',

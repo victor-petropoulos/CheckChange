@@ -226,10 +226,10 @@ export function vehicleRejection(): CSharpDiagnostic | null {
 }
 
 // The fallback parser is checkchange's OWN code (./csharpFallbackParser.ts), so
-// its tool is checkchange and its version is the package version — same 0.8.0
+// its tool is checkchange and its version is the package version — same 0.9.0
 // the other self-provenance consts hard-code (src/crapCalc.ts:2, src/rules.ts:4).
 const FALLBACK_TOOL = 'checkchange';
-const FALLBACK_TOOL_VERSION = '0.8.0';
+const FALLBACK_TOOL_VERSION = '0.9.0';
 
 // The vehicle's INSTALLED version is never probed: the rich path is
 // documented-unreachable (see SPAWN FORM above), so `dotnet-crap --version` is
@@ -269,7 +269,7 @@ export function probeDotnetSdk(): DotnetProbe {
 
   const argv = ['--version'];
   const command = `dotnet ${argv.join(' ')}`;
-  const res = spawnSync('dotnet', argv, { encoding: 'utf8', timeout: PROBE_VERSION_TIMEOUT_MS });
+  const res = spawnSync('dotnet', argv, { encoding: 'utf8', timeout: PROBE_VERSION_TIMEOUT_MS, maxBuffer: 1_000_000 });
 
   if (res.error) {
     cachedProbe = {
@@ -361,6 +361,7 @@ export async function runRichSdkAnalysis(filePath: string): Promise<CSharpAnalys
   const res = spawnSync(command, [...argv, '--coverage', coverage], {
     encoding: 'utf8',
     timeout: PROBE_VERSION_TIMEOUT_MS,
+    maxBuffer: 10_000_000,
   });
   if (res.error) return degrade(`${shown} --coverage ${coverage}: spawn failed (${errorCode(res.error)})`);
 

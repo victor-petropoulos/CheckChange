@@ -30,15 +30,16 @@
  * no `sh -c`, no shell string — copied from the Python provider for parity.
  */
 import { spawnSync } from 'node:child_process';
-import { relative } from 'node:path';
+import { relative, resolve } from 'node:path';
 import type { ComplexityInfo } from '../complexity.ts';
 import type { TraceRun } from '../execute.js';
 import { readCoverage, type CoverageResult } from '../coverage.js';
+import { classifyParseError, sanitizeParseMessage, type ParseFailure } from '../parse-failures.js';
 import { analyzeCsharpFile, probeDotnetSdk, provenanceForMode, vehicleRejection } from './csharpDescriptorProvider.js';
 
 export interface CSharpComplexityProvider {
   extensions: string[];
-  collectComplexity: (cwd: string, _trace?: TraceRun, changedFiles?: ReadonlySet<string>) => Promise<ComplexityInfo[]>;
+  collectComplexity: (cwd: string, _trace?: TraceRun, changedFiles?: ReadonlySet<string>, parseFailures?: ParseFailure[]) => Promise<ComplexityInfo[]>;
   describe(): string;
   readCoverage: (cwd: string, file?: string) => Promise<CoverageResult>;
 }
@@ -84,7 +85,7 @@ function findCsharpFiles(cwd: string): string[] {
 export const csharpComplexityProvider: CSharpComplexityProvider = {
   extensions: ['.cs'],
 
-  collectComplexity: async (cwd: string, _trace?: TraceRun, changedFiles?: ReadonlySet<string>): Promise<ComplexityInfo[]> => {
+  collectComplexity: async (cwd: string, _trace?: TraceRun, changedFiles?: ReadonlySet<string>, parseFailures?: ParseFailure[]): Promise<ComplexityInfo[]> => {
     const info: ComplexityInfo[] = [];
     for (const file of findCsharpFiles(cwd)) {
       const rel = relative(cwd, file).replace(/\\/g, '/');
@@ -125,10 +126,18 @@ export const csharpComplexityProvider: CSharpComplexityProvider = {
             provenance: measured,
           });
         }
-      } catch {
-        // An unreadable path is a caller bug and the fallback parser THROWS on
-        // it. One bad file must not abort the batch, so it is skipped — the same
-        // non-aborting posture as the Python provider.
+      } catch (error) {
+        // WP2.1 (CC-EVID-02): one bad file must not abort the batch (unchanged),
+        // but it is no longer silent — record WHY it was skipped.
+        if (parseFailures) {
+          parseFailures.push({
+            file: rel,
+            language: 'csharp',
+            provider: 'csharp-fallback-parser',
+            category: classifyParseError(error, resolve(cwd)),
+            message: sanitizeParseMessage(error instanceof Error ? error.message : String(error), resolve(cwd)),
+          });
+        }
       }
     }
     return info;

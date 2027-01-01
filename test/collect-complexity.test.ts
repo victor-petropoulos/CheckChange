@@ -184,4 +184,50 @@ describe('Collect complexity test', () => {
       evidence.initProviderConfig();
     }
   });
+
+  test('records parse failures for malformed changed files (WP2.1)', async () => {
+    writeFileSync(join(tmpDir, 'src', 'broken.ts'), 'export function broken(: number { return ; }\n', 'utf8');
+    writeFileSync(join(tmpDir, 'src', 'healthy.ts'), 'export function healthy(): number { return 1; }\n', 'utf8');
+    const failures: import('../src/parse-failures.js').ParseFailure[] = [];
+    const result = await collectComplexity('.', undefined, new Set(['src/broken.ts', 'src/healthy.ts']), failures);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]!.file).toBe('src/broken.ts');
+    expect(failures[0]!.language).toBe('typescript');
+    expect(failures[0]!.category).toBe('syntax-error');
+    expect(failures[0]!.provider).toBe('@barney-media/crap-typescript-core');
+    expect(failures[0]!.message).not.toContain(tmpDir);
+    // Healthy file still measured — partial analysis preserved.
+    expect(result.some((r) => r.method === 'healthy')).toBe(true);
+  });
+
+  test('omitting the out-array preserves legacy behavior', async () => {
+    writeFileSync(join(tmpDir, 'src', 'broken.ts'), 'export function broken(: number { return ; }\n', 'utf8');
+    const result = await collectComplexity('.', undefined, new Set(['src/broken.ts']));
+    expect(result).toEqual([]);
+  });
+
+  test('cached TS provider records parse failures into the out-array (WP2.1)', async () => {
+    writeFileSync(join(tmpDir, 'src', 'broken.ts'), 'export function broken(: number { return ; }\n', 'utf8');
+    writeFileSync(join(tmpDir, 'src', 'healthy.ts'), 'export function healthy(): number { return 1; }\n', 'utf8');
+    const evidence = await import('../src/evidence');
+    const { registerCachedProviders } = await import('../src/cache');
+    const failures: import('../src/parse-failures.js').ParseFailure[] = [];
+    try {
+      evidence.initProviderConfig();
+      registerCachedProviders();
+      const provider = evidence.getProvider('.ts');
+      expect(provider).toBeDefined();
+      const result = await (provider!.collectComplexity as typeof collectComplexity)(
+        tmpDir, undefined, new Set(['src/broken.ts', 'src/healthy.ts']), failures,
+      );
+      expect(failures).toHaveLength(1);
+      expect(failures[0]!.file).toBe('src/broken.ts');
+      expect(failures[0]!.category).toBe('syntax-error');
+      expect(failures[0]!.message).not.toContain(tmpDir);
+      expect(result.some((r) => r.method === 'healthy')).toBe(true);
+    } finally {
+      process.chdir(originalCwd);
+      evidence.initProviderConfig();
+    }
+  });
 });

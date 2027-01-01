@@ -1,8 +1,9 @@
 import type { EvidenceOutputShape } from './index.js';
 
-/** Escape XML entities in attribute/text content. */
+/** Escape XML entities in attribute/text content; XML-invalid control chars → U+FFFD. */
 function escapeXml(s: string): string {
   return s
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '\uFFFD')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -29,10 +30,17 @@ export function formatJUnit(out: EvidenceOutputShape, opts: { cwd: string }): st
       return `  <testcase ${attrs}/>`;
     })
     .join('\n');
+  const parseCases = (out.diagnostics?.parseFailures ?? [])
+    .map((pf) =>
+      `  <testcase classname="parse-failures" name="${escapeXml(`parse failure: ${pf.file}`)}">\n` +
+      `    <error message="${escapeXml(`parse failed (${pf.category})`)}">${escapeXml(`${pf.file} failed to parse (${pf.category}): ${pf.message}`)}</error>\n` +
+      `  </testcase>`
+    )
+    .join('\n');
   return (
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
-    `<testsuite name="checkchange" tests="${out.changedFunctions.length}" failures="${warnCount}" skipped="${notEvaluatedCount}">\n` +
-    `${cases}\n` +
+    `<testsuite name="checkchange" tests="${out.changedFunctions.length + (out.diagnostics?.parseFailures?.length ?? 0)}" failures="${warnCount + (out.diagnostics?.parseFailures?.length ?? 0)}" skipped="${notEvaluatedCount}">\n` +
+    `${cases}${parseCases ? '\n' + parseCases : ''}\n` +
     `</testsuite>\n`
   );
 }

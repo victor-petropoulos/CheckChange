@@ -148,7 +148,7 @@ export function parseChangedIntervals(diffText: string): Map<string, Array<{ sta
 export async function getChangedIntervals(base: string, cwd: string = process.cwd(), trace?: TraceRun): Promise<GitChangeIntervals> {
   await validateGitRepo(cwd, trace);
   const resolvedBase = await resolveBaseRef(base, cwd, trace);
-  const diffResult = await execute('git', ['diff', '--unified=0', resolvedBase], { cwd }, trace);
+  const diffResult = await execute('git', ['diff', '--no-ext-diff', '--no-textconv', '--unified=0', resolvedBase], { cwd }, trace);
   if (diffResult.errorCode === 'ENOENT') {
     throw new Error('Git executable not found');
   }

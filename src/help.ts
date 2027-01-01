@@ -57,7 +57,14 @@ Options:
   --verbose                Print diagnostic info to stderr
   --no-log                 Do not write the .checkchange/ run log (default: logging on)
   --log-max <bytes>        Cap one run log file; oversized reports are logged as a stub (default: no cap)
-  --log-retention <N>      Keep at most N run logs, pruning the oldest after a write (default: unlimited)`;
+  --log-retention <N>      Keep at most N run logs, pruning the oldest after a write (default: unlimited)
+
+Auto-coverage (default when no coverage file/artifact supplied):
+  trigger: !coverageFile && !noAutoCoverage && !coverageArtifactExists
+  runs repo's own test runner (builtin allowlist only); 120s timeout (COV_TIMEOUT)
+  non-zero exit → hint + continue (silent failure); artifacts merge via mergeCoverageMaps
+  test runs inherit default env (HARDENED_CHILD_ENV only for git probes/provider tools)
+  --no-auto-coverage disables it`;
 
 const CHECK: HelpEntry = {
   command: 'check',
@@ -227,7 +234,11 @@ Phases:
 
 Exit codes:
   0  dry-run plan printed OR full success
-  1  partial/unfixable install or verify, approval denied, no-TTY refusal`,
+  1  partial/unfixable install or verify, approval denied, no-TTY refusal
+
+Install safety:
+  60s install timeout (INSTALL_TIMEOUT_MS); package-manager binary allowlist; sudo rejected`,
+
   flags: [
     { name: '--dry-run', type: 'boolean', default: false, description: 'Show install plan only (no execution, no TTY required)' },
     { name: '--json', type: 'boolean', default: false, description: 'Output JSON' },

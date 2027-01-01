@@ -57,7 +57,7 @@ Correct use of `checkchange check`: prevents hallucination, enforces WARN blocks
 - Artifact: `coverageArtifact` = available|absent|failed. Missing → absent; malformed → failed.
 - Base: auto-detects origin/master, origin/main, master, main. Outside a git repo the error is `Not a git repository` (0.5.1), not `Cannot resolve base reference`.
 - CRAP: = CC + uncovered lines; 0% coverage → high CRAP.
-- Cache: `--cache` opt-in (default off). Also `CHECKCHANGE_CACHE=1` env.
+- Cache: default ON (since 0.6.0). Opt out with `--no-cache` or `CHECKCHANGE_CACHE=0`. Legacy `--cache` / `CHECKCHANGE_CACHE=1` are no-ops.
 - Run log (since 0.7.0): every `check` run writes `.checkchange/runs/<UTC>-<pid>-<rand>.json` + one pointer line to `.checkchange/index.jsonl` (gitignored via the cache dir's self-ignore). `--no-log` suppresses the write; `--log-max <bytes>` caps one log (oversized reports are kept as a small parseable stub); `--log-retention <N>` prunes the oldest logs beyond N. `CHECKCHANGE_REPO_LABEL` overrides the index line's `repo` field; `CHECKCHANGE_LOG_DIR` relocates the log root.
 - Format: `--format github|junit|sarif` (sidecar, separate from --json). Valid only on `check`. SARIF sidecar emits canonical `$schema` key (`https://json.schemastore.org/sarif-2.1.0.json`) since 0.5.1 — strict SARIF validators accept it.
 - Sidecar NOT_EVALUATED (since 0.5.8): functions the gate cannot evaluate (no coverage) are reported honestly — github annotation title `CRAP not evaluated`, message `CRAP n/a (coverage unavailable, cc N)` (no more `CRAP null > 30`); SARIF emits a `level:'note'` result per such function (WARN results unchanged; notes excluded from the gate); JUnit `<skipped message="...">` carries the reason. Gate verdict, exit codes, and `--json` evidence unchanged.
@@ -67,6 +67,7 @@ Correct use of `checkchange check`: prevents hallucination, enforces WARN blocks
 - Generated-file filter (default ON): minified bundles (`.min.js`), source-map sidecars/raw maps (`.js.map`/`.map`), generated-header files, and core-delegated path segments (`dist/`, `node_modules/`, …) are excluded before complexity collection; test files (`.test.`/`.spec.`) carry their own reason. Exclusions surface in `diagnostics.excludedGeneratedFiles` as `[{file, reason}]`; an all-excluded diff is `NOT_EVALUATED` with `gateReason: 'all-files-generated'` (test-only → `'test-files-excluded'`). Re-include path substrings via top-level `generatedIgnorePatterns` in provider config (schema 1 or 2).
 - Exit codes: FAILED→1, SUCCESS+WARN→1, UNSUPPORTED+NOT_APPLICABLE→0.
 - Malformed artifact: analysisStatus=FAILED, gate=FAILED, completeness=INCOMPLETE.
+- Parse failures: a changed source file that fails to parse → completeness=INCOMPLETE and a clean PASS flips to WARN (gateReason parse-failures); each failure is listed in diagnostics.parseFailures (repo-relative, sanitized) and surfaced in text/JSON/github/junit/sarif output.
 - Trace sidecar: `{command:"trace", correlationId, spans:[{stage,durationMs,status}]}`.
 - Doctor skill announcement: `checkchange doctor` (also `doctor --json`) reports the packaged `using-checkchange/SKILL.md` as `present` or `absent` with its path and reinstall remediation when absent. Announce-only: the CLI never installs or syncs skill files; copy it manually as described in the README "For AI agents (skill file)" section.
 
@@ -74,7 +75,7 @@ Correct use of `checkchange check`: prevents hallucination, enforces WARN blocks
 ```bash
 checkchange check --verbose                    # with verbose
 checkchange check --base origin/main           # explicit base
-checkchange check --cache                      # incremental cache (opt-in)
+checkchange check --no-cache                   # disable incremental cache (default ON)
 checkchange check --format github              # formatter sidecar
 checkchange check --format junit --json        # formatter + JSON
 checkchange doctor                             # environment probes
@@ -102,7 +103,7 @@ if ! checkchange check --base $BASE_REF; then exit 1; fi
 | WARN is just a warning. | WARN blocks merge; ignoring risks quality escape. |
 | Artifact probably fine; skip check. | Missing artifact → false PASS; gate requires artifact. |
 | Base is main; no auto-detect. | Auto-detection avoids errors in repos with master/main. |
-| Cache default-on is fine. | Default OFF; cache only helps repeat runs with same inputs. |
+| Cache default-on is fine. | Default ON since 0.6.0; opt out with --no-cache or CHECKCHANGE_CACHE=0. |
 | --format replaces --json. | --format emits sidecar; --json emits EvidenceOutput. Both can run together. |
 
 # Red Flags
@@ -111,7 +112,7 @@ if ! checkchange check --base $BASE_REF; then exit 1; fi
 - "Skip coverage artifact": missing artifact invalidates gate.
 - "Shrink diff via HEAD~1 gaming": base manipulation.
 - "Claim false positive": dismissing WARN/FAIL without fix.
-- "Enable cache by default": cache is opt-in; default OFF.
+- "Enable cache by default": cache is already default ON; use --no-cache to disable.
 
 # Dealing With Feedback
 | Status/Condition          | Action                                                                 |

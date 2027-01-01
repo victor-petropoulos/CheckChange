@@ -4,6 +4,18 @@
 // (missing file, parse failure, key mismatch, oversized entry, guard failure,
 // expired TTL) is a miss and the caller recomputes. Failures fall back to
 // fresh computation; cache IO never throws and never logs. (mem:44542 §8)
+//
+// Cache invalidation (WP2.3):
+// - Primary mechanism is key-format-change-orphaning: every key string embeds
+//   CACHE_SCHEMA_VERSION, and a run shard's filename is the full 64-hex
+//   sha256 of its canonical preimage. After a key-format or schema bump, old
+//   key strings never match new key strings, so old entries are never served;
+//   the orphaned files are reclaimed by TTL expiry (7 days) and LRU prune
+//   (500 MB total cap) on later write-throughs.
+// - CACHE_SCHEMA_VERSION provides explicit invalidation for future schema
+//   changes: bump it whenever the key preimage or the stored record shape
+//   changes. It is belt-and-suspenders over key-format-change-orphaning.
+//   (Contract: ADR 0028, full shard digest.)
 
 import * as path from 'node:path';
 import * as fsSync from 'node:fs';
@@ -13,17 +25,20 @@ import { openWithinRoot } from './fs-safety.js';
 import { findAllTypeScriptFilesUnderSourceRoots, parseFileMethods } from '@barney-media/crap-typescript-core';
 import { getGitTrackedCodeFiles, complexityProvenance } from './complexity.js';
 import type { ComplexityInfo } from './complexity.js';
-import { readCoverage, coverageProvenance, scanCoberturaUnderTestResults, mergeCoverageMaps, type CoverageResult } from './coverage.js';
+import { readCoverage, coverageProvenance, scanCoberturaUnderTestResults, mergeCoverageResults, type CoverageResult } from './coverage.js';
+import type { FunctionHits } from './coverage-providers/lcovProvider.js';
 import type { TraceRun } from './execute.js';
+import { type ParseFailure, sanitizeParseMessage, classifyParseError, languageForExtension } from './parse-failures.js';
 import { registerProvider, providerRegistry, getProvider } from './evidence.js';
-
-// Value type of the coverage Map, derived from CoverageResult rather than
-// exported from coverage.ts (same idiom as coverage.ts:10).
-type CoverageMap = NonNullable<CoverageResult['coverageMap']>;
 
 export const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days, mtime-based (no clock in key)
 export const MAX_CACHE_TOTAL_BYTES = 500 * 1024 * 1024; // 500MB total, LRU-pruned on write-through
 export const MAX_CACHE_ENTRY_BYTES = 10 * 1024 * 1024; // 10MB per entry file; larger reads are misses
+// Explicit key schema version: bump on any key-preimage or stored-record shape
+// change. Embedded as the leading `v<version>:` segment of complexity/coverage
+// keys and as the `schema` field of the run-shard preimage, so a bump orphans
+// every old entry (see header: cache invalidation).
+export const CACHE_SCHEMA_VERSION = '2';
 const TMP_STALE_MS = 24 * 60 * 60 * 1000; // tmp.<pid> leftovers older than this are swept
 
 export type MissReason = 'absent' | 'expired' | 'corrupt' | 'oversized' | 'guard';
@@ -43,8 +58,8 @@ export interface RunKeyInputs {
 }
 
 export type CacheKeyInput =
-  | { kind: 'file'; fileContent: string; providerVersion: string; changedFilesHash?: string }
-  | { kind: 'coverage'; coverageHash: string; providerVersion: string }
+  | { kind: 'file'; filePath: string; fileContent: string; providerName: string; providerVersion: string; changedFilesHash?: string }
+  | { kind: 'coverage'; coverageHash: string; providerName: string; providerVersion: string }
   | ({ kind: 'run' } & RunKeyInputs);
 
 function sha256Hex(content: string): string {
@@ -52,24 +67,43 @@ function sha256Hex(content: string): string {
 }
 
 /**
- * Containment guard: candidate must resolve (realpath) inside root. Handles
- * symlinked roots (macOS /tmp -> /private/tmp); realpath failure falls back to a
- * lexical check, which is also what makes the check usable BEFORE the path
- * exists (a not-yet-created cache `entries/` dir still passes).
- *
- * Best-effort, not a proof: the realpath arm and the caller's subsequent
- * mkdir/chmod/write are separate operations, so a swap between them is not
- * covered here. Callers must still validate every path they are about to use.
+ * Containment guard: candidate must resolve (realpath) inside root. Root may
+ * not exist yet (first write): lexical containment against root applies then.
+ * For existing candidates, realpath failure is a validation failure — no
+ * lexical authorization. Not-yet-created leaves are checked against their
+ * deepest EXISTING ancestor (a symlinked ancestor must still resolve inside
+ * root). Best-effort against TOCTOU swaps: see fs-safety.ts header.
  */
 async function isWithin(candidate: string, root: string): Promise<boolean> {
+  let realRoot: string;
   try {
-    const realCandidate = await realpath(candidate);
-    const realRoot = await realpath(root);
-    const rel = path.relative(realRoot, realCandidate);
-    return !rel.startsWith('..') && !path.isAbsolute(rel);
+    realRoot = await realpath(root);
   } catch {
+    // Root does not exist yet: nothing to canonicalize; lexical check against root.
     const rel = path.relative(root, candidate);
     return !rel.startsWith('..') && !path.isAbsolute(rel);
+  }
+  try {
+    const realCandidate = await realpath(candidate);
+    const rel = path.relative(realRoot, realCandidate);
+    return !rel.startsWith('..') && !path.isAbsolute(rel);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
+    // Leaf absent: canonicalize the deepest existing ancestor. The walk starts
+    // at the candidate's immediate parent and climbs, so the parent directory
+    // is the first ancestor checked (WP12-02).
+    let ancestor = path.dirname(candidate);
+    for (;;) {
+      try {
+        const realAncestor = await realpath(ancestor);
+        const rel = path.relative(realRoot, realAncestor);
+        return !rel.startsWith('..') && !path.isAbsolute(rel);
+      } catch {
+        const parent = path.dirname(ancestor);
+        if (parent === ancestor) return false;
+        ancestor = parent;
+      }
+    }
   }
 }
 
@@ -91,7 +125,28 @@ export function resolveCacheRoot(cwd: string, env: NodeJS.ProcessEnv = process.e
       if (!path.isAbsolute(override)) return null;
       return fsSync.realpathSync(override);
     }
-    return path.join(fsSync.realpathSync(cwd), '.checkchange', 'cache');
+    const repoRoot = fsSync.realpathSync(cwd);
+    // CC-SEC-02 / A-02 (ADR 0026): every existing component of the default root
+    // must resolve inside the canonical repo root. A symlink that escapes
+    // rejects the root outright (null => caching disabled); never lexically
+    // authorized. Absent components are fine — writeEntry creates them under
+    // the validated root and re-checks containment.
+    let componentPath = repoRoot;
+    for (const part of ['.checkchange', 'cache']) {
+      componentPath = path.join(componentPath, part);
+      let real: string;
+      try {
+        real = fsSync.realpathSync(componentPath);
+      } catch {
+        continue; // absent — nothing to validate yet (also covers nested-absent after WP12-06)
+      }
+      const rel = path.relative(repoRoot, real);
+      if (rel.startsWith('..') || path.isAbsolute(rel)) {
+        cacheWarnings.push(`Warning: cache root rejected by containment guard (symlink escapes repository): ${componentPath}`);
+        return null;
+      }
+    }
+    return path.join(repoRoot, '.checkchange', 'cache');
   } catch {
     return null;
   }
@@ -99,18 +154,18 @@ export function resolveCacheRoot(cwd: string, env: NodeJS.ProcessEnv = process.e
 
 // ---- Key derivation (deterministic; fixed property order in all templates) ----
 
-/** Tier (a): per-file complexity entry key = sha256(fileContent) + provider version, plus optional changed-file scope. */
-export function complexityFileKey(fileContent: string, providerVersion: string, changedFilesHash?: string): string {
-  const base = `${sha256Hex(fileContent)}:${providerVersion}`;
+/** Tier (a): per-file complexity entry key = v<schema>:sha256(fileContent):providerName:providerVersion:repo-relative file path, plus optional changed-file scope. */
+export function complexityFileKey(fileContent: string, providerName: string, providerVersion: string, filePath: string, changedFilesHash?: string): string {
+  const base = `v${CACHE_SCHEMA_VERSION}:${sha256Hex(fileContent)}:${providerName}:${providerVersion}:${filePath}`;
   return changedFilesHash === undefined ? base : `${base}:changed:${changedFilesHash}`;
 }
 
-/** Tier (b): per-run coverage entry key = coverage artifact hash + ':' + provider version. */
-export function coverageEntryKey(coverageHash: string, providerVersion: string): string {
-  return `${coverageHash}:${providerVersion}`;
+/** Tier (b): per-run coverage entry key = v<schema>:providerName:coverageHash:providerVersion. */
+export function coverageEntryKey(providerName: string, coverageHash: string, providerVersion: string): string {
+  return `v${CACHE_SCHEMA_VERSION}:${providerName}:${coverageHash}:${providerVersion}`;
 }
 
-/** Whole-run shard: sha256 over canonical JSON, sliced to 12 hex chars for the filename. */
+/** Whole-run shard: full sha256 (64 hex chars) over canonical JSON including CACHE_SCHEMA_VERSION; used verbatim as the shard filename. */
 export function runShardKey(inputs: RunKeyInputs): string {
   const canonical = JSON.stringify({
     base: inputs.base,
@@ -118,20 +173,22 @@ export function runShardKey(inputs: RunKeyInputs): string {
     engine: inputs.engine,
     fileKeys: [...inputs.fileKeys].sort(),
     intervalsSha256: inputs.intervalsSha256,
+    schema: CACHE_SCHEMA_VERSION,
     threshold: String(inputs.threshold),
   });
-  return sha256Hex(canonical).slice(0, 12);
+  return sha256Hex(canonical);
 }
 
 function describeKey(root: string, key: CacheKeyInput): { filePath: string; keyString: string } {
   if (key.kind === 'file') {
-    const keyString = complexityFileKey(key.fileContent, key.providerVersion, key.changedFilesHash);
+    const keyString = complexityFileKey(key.fileContent, key.providerName, key.providerVersion, key.filePath, key.changedFilesHash);
     return { filePath: path.join(root, 'entries', `${sha256Hex(keyString)}.json`), keyString };
   }
   if (key.kind === 'coverage') {
-    const keyString = coverageEntryKey(key.coverageHash, key.providerVersion);
+    const keyString = coverageEntryKey(key.providerName, key.coverageHash, key.providerVersion);
     return { filePath: path.join(root, 'entries', `${sha256Hex(keyString)}.json`), keyString };
   }
+  // Run shards: filename is the full 64-hex digest (runs/<64hex>.json); record key is `run:<64hex>`.
   const shard = runShardKey(key);
   return { filePath: path.join(root, 'runs', `${shard}.json`), keyString: `run:${shard}` };
 }
@@ -351,9 +408,10 @@ export async function clear(cwd: string, env: NodeJS.ProcessEnv = process.env): 
 
 type CoverageMapValue = NonNullable<CoverageResult['coverageMap']> extends Map<string, infer V> ? V : never;
 
-/** Coverage cache payload: CoverageResult with the Map serialized to entries. */
-export interface CachedCoverageValue extends Omit<CoverageResult, 'coverageMap'> {
+/** Coverage cache payload: CoverageResult with the Maps serialized to entries. */
+export interface CachedCoverageValue extends Omit<CoverageResult, 'coverageMap' | 'functionCoverage'> {
   coverageEntries: [string, CoverageMapValue][] | null;
+  functionCoverageEntries: [string, FunctionHits[]][] | null;
 }
 
 const cacheWarnings: string[] = [];
@@ -368,6 +426,7 @@ async function cachedTsCollectComplexity(
   cwd: string,
   _trace?: TraceRun,
   changedFiles?: ReadonlySet<string>,
+  parseFailures?: ParseFailure[],
 ): Promise<ComplexityInfo[]> {
   const sourceRoots = await findAllTypeScriptFilesUnderSourceRoots(cwd);
   const fileSet = new Set<string>([...sourceRoots, ...getGitTrackedCodeFiles(cwd)]);
@@ -382,7 +441,9 @@ async function cachedTsCollectComplexity(
       const content = await readFile(filePath, 'utf8');
       const key: CacheKeyInput = {
         kind: 'file',
+        filePath: rel,
         fileContent: content,
+        providerName: complexityProvenance.tool,
         providerVersion: complexityProvenance.version,
         ...(changedFilesHash === undefined ? {} : { changedFilesHash }),
       };
@@ -398,26 +459,59 @@ async function cachedTsCollectComplexity(
       });
       results.push(...lookup.value);
     } catch (err) {
-      cacheWarnings.push(`Warning: failed to parse ${filePath}, skipping: ${err instanceof Error ? err.message : String(err)}`);
+      // S1: warning channel uses the repo-relative path + sanitized message, never
+      // the absolute filePath or raw parser output.
+      const safeMessage = sanitizeParseMessage(err instanceof Error ? err.message : String(err), path.resolve(cwd));
+      if (parseFailures) {
+        parseFailures.push({
+          file: rel,
+          language: languageForExtension(rel),
+          provider: complexityProvenance.tool,
+          category: classifyParseError(err, path.resolve(cwd)),
+          message: safeMessage,
+        });
+      }
+      cacheWarnings.push(`Warning: failed to parse ${rel}, skipping: ${safeMessage}`);
     }
   }
   return results;
 }
 
-async function cachedReadCoveragePath(coveragePath: string, cwd: string): Promise<CoverageResult> {
+async function cachedReadCoveragePath(coveragePath: string, cwd: string, isExplicit = false): Promise<CoverageResult> {
+  // isExplicit = false default is LOAD-BEARING: findCoverageCandidate and the
+  // TestResults scan call with 2 args and must be treated as auto-discovered.
   try {
-    const content = await readFile(coveragePath);
+    // CC-SEC-03 / A-13: auto-discovered artifacts go through the same
+    // containment as the uncached path (openWithinRoot) BEFORE hashing or
+    // caching; explicit --coverage-file keeps its documented exception.
+    const content = isExplicit
+      ? await readFile(coveragePath)
+      : await (async () => {
+          const handle = await openWithinRoot(cwd, coveragePath);
+          try {
+            return await handle.readFile();
+          } finally {
+            await handle.close();
+          }
+        })();
     const coverageHash = createHash('sha256').update(content).digest('hex');
-    const key: CacheKeyInput = { kind: 'coverage', coverageHash, providerVersion: coverageProvenance.version };
+    const key: CacheKeyInput = {
+      kind: 'coverage',
+      coverageHash,
+      providerName: coverageProvenance.tool,
+      providerVersion: coverageProvenance.version,
+    };
     const lookup = await getOrCompute<CachedCoverageValue>(cwd, key, async () => {
       const result = await readCoverage(cwd, coveragePath);
       const value: CachedCoverageValue = {
         available: result.available,
         coverageEntries: result.coverageMap ? [...result.coverageMap.entries()] : null,
+        functionCoverageEntries: result.functionCoverage ? [...result.functionCoverage.entries()] : null,
         error: result.error,
       };
       if (result.reason !== undefined) value.reason = result.reason;
       if (result.contentSha256 !== undefined) value.contentSha256 = result.contentSha256;
+      if (result.artifacts !== undefined) value.artifacts = result.artifacts;
       return value;
     });
     const out: CoverageResult = {
@@ -427,18 +521,23 @@ async function cachedReadCoveragePath(coveragePath: string, cwd: string): Promis
     };
     if (lookup.value.reason !== undefined) out.reason = lookup.value.reason;
     if (lookup.value.contentSha256 !== undefined) out.contentSha256 = lookup.value.contentSha256;
+    if (lookup.value.artifacts !== undefined) out.artifacts = lookup.value.artifacts;
+    if (lookup.value.functionCoverageEntries) out.functionCoverage = new Map(lookup.value.functionCoverageEntries);
     return out;
-  } catch (err) {
-    // ponytail: never throw out of the cached path — degrade to the error shape
-    // readCoverageFile uses; the cache simply misses.
-    return { available: false, coverageMap: null, error: true, reason: err instanceof Error ? err.message : String(err) };
+  } catch {
+    // CC-SEC-03 / A-13 + WP2.4 CC-CACHE-03: every read/guard failure normalizes
+    // to the one failure taxonomy the uncached path produces (readCoverageFile,
+    // coverage.ts:1057-1059): available:true + error:true + canonical reason
+    // 'malformed'. The raw errno/guard message is never surfaced or cached — it
+    // can embed absolute paths and is not a coverage failure category.
+    return { available: true, coverageMap: null, error: true, reason: 'malformed' };
   }
 }
 
 // ponytail: extracted candidate-search loop from cachedReadCoverage to reduce CRAP.
 // Iterates coverageCandidates; ACCUMULATES every accessible, non-error result and
-// reduces them with mergeCoverageMaps in scan order — the same accumulate-then-reduce
-// seam the uncached readCoverage applies (src/coverage.ts, WS2.1). A repo emitting
+// composes them with mergeCoverageResults — the same accumulate-then-reduce seam
+// the uncached readCoverage applies (src/coverage.ts, WS2.1/WP2.2). A repo emitting
 // more than one coverage format (Coverlet Cobertura + an Istanbul coverage.json) had
 // every artifact after the first silently dropped on this path too.
 //
@@ -448,14 +547,14 @@ async function cachedReadCoveragePath(coveragePath: string, cwd: string): Promis
 // happens in memory after the per-artifact lookup — so merging cannot serve a stale
 // union that no single artifact's hash would have invalidated.
 //
-// @lineage mirrors readCoverage: the returned `contentSha256` is the FIRST artifact
-// that produced a map (scan order), not a digest of the merged map.
+// @lineage mirrors readCoverage: artifacts are sorted by path then sha256, and
+// `contentSha256` is the single artifact's raw-bytes hash or the deterministic
+// multi-artifact fingerprint over the sorted records (see mergeCoverageResults).
 //
 // Returns null when no candidate was accessible, leaving the TestResults scan
 // reachable; returns malformed when accessible candidates all failed conversion.
 async function findCoverageCandidate(candidates: string[], cwd: string): Promise<CoverageResult | null> {
-  let mergedMap: CoverageMap | null = null;
-  let mergedSha256: string | undefined;
+  const successful: CoverageResult[] = [];
   let anyAccessible = false;
   for (const candidate of candidates) {
     const filePath = path.join(cwd, candidate);
@@ -464,10 +563,7 @@ async function findCoverageCandidate(candidates: string[], cwd: string): Promise
       anyAccessible = true;
       const result = await cachedReadCoveragePath(filePath, cwd);
       if (!result.error) {
-        if (result.coverageMap) {
-          mergedMap = mergedMap === null ? result.coverageMap : mergeCoverageMaps(mergedMap, result.coverageMap);
-          if (mergedSha256 === undefined) mergedSha256 = result.contentSha256;
-        }
+        if (result.coverageMap) successful.push(result);
         continue;
       }
       cacheWarnings.push(`Coverage conversion failed for ${filePath}: ${result.reason}`);
@@ -475,27 +571,26 @@ async function findCoverageCandidate(candidates: string[], cwd: string): Promise
       // not accessible, continue
     }
   }
-  if (mergedMap === null) {
+  if (successful.length === 0) {
     // Distinguish "no candidates found" from "candidates found but all failed conversion".
     // The uncached path returns error:true/malformed when a file exists but can't convert;
     // returning null here would let cachedReadCoverage fall through to available:false.
     if (anyAccessible) return { available: true, coverageMap: null, error: true, reason: 'malformed' };
     return null;
   }
-  const out: CoverageResult = { available: true, coverageMap: mergedMap, error: false };
-  if (mergedSha256 !== undefined) out.contentSha256 = mergedSha256;
-  return out;
+  return mergeCoverageResults(successful);
 }
 
 async function cachedReadCoverage(cwd: string, coverageFile?: string): Promise<CoverageResult> {
   if (coverageFile !== undefined && coverageFile !== null && coverageFile !== '') {
     const coveragePath = path.isAbsolute(coverageFile) ? coverageFile : path.resolve(cwd, coverageFile);
+    // Explicit --coverage-file follows symlinks intentionally (parity with uncached stat).
     try {
       await access(coveragePath, constants.R_OK);
     } catch {
       return { available: true, coverageMap: null, error: true, reason: 'missing' };
     }
-    return cachedReadCoveragePath(coveragePath, cwd);
+    return cachedReadCoveragePath(coveragePath, cwd, true);
   }
   // Config-driven: collect coverageFiles from all providers in registry
   const registry = providerRegistry();
@@ -523,6 +618,7 @@ async function cachedReadCoverage(cwd: string, coverageFile?: string): Promise<C
     const result = await cachedReadCoveragePath(scanned, cwd);
     if (!result.error) return result;
     cacheWarnings.push(`Coverage conversion failed for ${scanned}: ${result.reason}`);
+    return { available: true, coverageMap: null, error: true, reason: 'malformed' }; // WP1.3/A-13: mirror uncached artifactFound taxonomy (coverage.ts:683-687)
   }
   return { available: false, coverageMap: null, error: false };
 }
@@ -547,7 +643,10 @@ export function registerCachedProviders(): void {
         readCoverage: cachedReadCoverage,
       } : {
         // Use snapshot: resolved is ResolvedProvider (no collectComplexity method)
-        collectComplexity: (cwd: string, trace?: TraceRun, changedFiles?: ReadonlySet<string>) => orig ? orig.collectComplexity(cwd, trace, changedFiles) : Promise.resolve([]),
+        collectComplexity: (cwd: string, trace?: TraceRun, changedFiles?: ReadonlySet<string>, parseFailures?: ParseFailure[]) => {
+          if (!orig) return Promise.resolve([]);
+          return orig.collectComplexity(cwd, trace, changedFiles, parseFailures);
+        },
         readCoverage: cachedReadCoverage,
       });
       continue;
@@ -566,8 +665,8 @@ export function registerCachedProviders(): void {
       if (!orig) continue;
       registerProvider(ext, {
         // Lazy-load original provider's collectComplexity to avoid circular deps
-        collectComplexity: async (cwd: string, trace?: TraceRun, changedFiles?: ReadonlySet<string>) => {
-          return orig.collectComplexity(cwd, trace, changedFiles);
+        collectComplexity: async (cwd: string, trace?: TraceRun, changedFiles?: ReadonlySet<string>, parseFailures?: ParseFailure[]) => {
+          return orig.collectComplexity(cwd, trace, changedFiles, parseFailures);
         },
         readCoverage: cachedReadCoverage,
       });

@@ -50,3 +50,5 @@ npm-debug.log*
 
 # agent worktrees
 .worktrees/
+# CheckTest run logs (per-run, gitignored)
+.checktest/

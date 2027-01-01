@@ -151,6 +151,7 @@ function commandProbeAvailable(parts: string[], cwd: string): boolean {
       cwd,
       encoding: 'utf8',
       timeout: PROBE_VERSION_TIMEOUT_MS,
+      maxBuffer: 1_000_000,
     });
     return res.status === 0;
   } catch {

@@ -155,7 +155,7 @@ describe('cache verbose-drain', () => {
   });
 
   test('(e) containment failure misses and recomputes instead of returning cached data', async () => {
-    const key = { kind: 'file' as const, fileContent: 'cached-content', providerVersion: 'test' };
+    const key = { kind: 'file' as const, fileContent: 'cached-content', providerName: 'test-provider', providerVersion: 'test', filePath: 'src/cached-content.ts' };
     const first = await getOrCompute(tmpDir, key, () => 'computed-once');
     expect(first).toMatchObject({ hit: false, value: 'computed-once' });
 

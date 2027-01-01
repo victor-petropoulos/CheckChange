@@ -4,6 +4,7 @@
  * Env: PATH only, no ambient authority. 30s timeout.
  */
 import { execFile } from 'node:child_process';
+import { HARDENED_CHILD_ENV } from '../execute.js';
 import type { ResolvedProvider } from './config.js';
 import type { ComplexityProvider } from '../complexity-providers.js';
 import type { ComplexityInfo } from '../complexity.js';
@@ -100,7 +101,7 @@ function execPromise(
     execFile(
       command,
       args,
-      { cwd: opts.cwd, timeout: opts.timeout, env: opts.env },
+      { cwd: opts.cwd, timeout: opts.timeout, env: { ...opts.env, ...HARDENED_CHILD_ENV }, maxBuffer: 1_000_000 },
       (error, stdout, stderr) => {
         if (error) {
           if ('code' in error && error.code !== undefined && error.code !== 0) {

@@ -7,8 +7,8 @@
  * the run's exit code, verdict, and stdout are untouched.
  */
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join, relative } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
 /** Checkchange index fields — spec §5 field list, verbatim. */
@@ -38,10 +38,36 @@ export interface RunLogLimits {
   retention?: number;
 }
 
-/** Log root: CHECKCHANGE_LOG_DIR (absolute) when set, else <cwd>/.checkchange. */
-export function resolveLogRoot(cwd: string): string {
+/** Log root: CHECKCHANGE_LOG_DIR (absolute operator override, exempt from
+ *  repo-local containment — ADR 0026 decision 2 symmetry) when set, else
+ *  <realpath(cwd)>/.checkchange validated against the canonical repo root.
+ *  Returns null when the root is rejected (CC-LOG-01 / A-12). */
+export function resolveLogRoot(cwd: string): string | null {
   const override = process.env.CHECKCHANGE_LOG_DIR;
-  return override !== undefined && override !== '' ? join(override, '.checkchange') : join(cwd, '.checkchange');
+  try {
+    if (override !== undefined && override !== '') {
+      if (!isAbsolute(override)) return null;
+      // WP12-04: symmetric with resolveCacheRoot's override branch — the
+      // override path must resolve; nonexistent paths reject to null.
+      try {
+        return join(realpathSync(override), '.checkchange');
+      } catch {
+        return null;
+      }
+    }
+    const repoRoot = realpathSync(cwd);
+    const dir = join(repoRoot, '.checkchange');
+    try {
+      const real = realpathSync(dir);
+      const rel = relative(repoRoot, real);
+      if (rel.startsWith('..') || isAbsolute(rel)) return null; // symlink escape
+    } catch {
+      // absent — writeRunLog creates it under the validated repoRoot
+    }
+    return dir;
+  } catch {
+    return null;
+  }
 }
 
 /** Collision-safe run filename: <UTC-compact>-<pid>-<rand6>.json (CheckTest runlog.ts:112-115). */
@@ -91,8 +117,30 @@ export function writeRunLog(
   indexLine: RunLogIndexFields,
   limits: RunLogLimits = {},
 ): string | undefined {
-  const dir = resolveLogRoot(root);
+  const dir = resolveLogRoot(root); // root here is the repository cwd, passed from cli.ts:482 (WP12-03)
+  if (dir === null) {
+    return 'checkchange: warning: run-log root rejected (containment guard or invalid CHECKCHANGE_LOG_DIR); skipping run log';
+  }
   try {
+    // Component-level symlink rejection (defense in depth; applies to override
+    // roots too — a swapped runs/ or index.jsonl never writes through).
+    let realDir: string;
+    try {
+      realDir = realpathSync(dir);
+    } catch {
+      // dir absent on first write — mkdirSync below creates it under validated root
+      realDir = dir;
+    }
+    for (const component of [join(dir, 'runs'), join(dir, 'index.jsonl')]) {
+      try {
+        const rel = relative(realDir, realpathSync(component));
+        if (rel.startsWith('..') || isAbsolute(rel)) {
+          return 'checkchange: warning: run-log path rejected by containment guard; skipping run log';
+        }
+      } catch {
+        // component absent — fine
+      }
+    }
     const now = new Date();
     const name = buildRunFileName(now);
     mkdirSync(join(dir, 'runs'), { recursive: true });

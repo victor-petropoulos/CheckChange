@@ -24,14 +24,16 @@ jobs:
           pkg="$(node -p "require('./package.json').version")"
           changelog="$(grep -m1 -E '^## \[[0-9]+\.[0-9]+\.[0-9]+\]' CHANGELOG.md 2>/dev/null | sed -E 's/^## \[([^]]+)\].*/\1/' || true)"
 
+          # Name-based (not line-based): locate the provenance const by name so
+          # unrelated edits that shift line numbers cannot break the guard.
           const_version() {
-            awk -v n="$2" 'NR==n { if (match($0, /'\''[0-9]+\.[0-9]+\.[0-9]+'\''/)) print substr($0, RSTART+1, RLENGTH-2) }' "$1"
+            grep -m1 -E "$2[[:space:]]*=" "$1" | grep -m1 -oE "'[0-9]+\.[0-9]+\.[0-9]+'" | tr -d "'" || true
           }
 
-          rules="$(const_version src/rules.ts 4)"
-          crap="$(const_version src/crapCalc.ts 2)"
-          evidence="$(const_version src/evidence.ts 63)"
-          csharp="$(const_version src/complexity-providers/csharpDescriptorProvider.ts 232)"
+          rules="$(const_version src/rules.ts rulesProvenance)"
+          crap="$(const_version src/crapCalc.ts crapCalcProvenance)"
+          evidence="$(const_version src/evidence.ts evidenceProvenance)"
+          csharp="$(const_version src/complexity-providers/csharpDescriptorProvider.ts FALLBACK_TOOL_VERSION)"
 
           mismatch=0
           check_value() {
@@ -46,10 +48,10 @@ jobs:
           }
 
           check_value "CHANGELOG.md newest versioned header" "$changelog"
-          check_value "src/rules.ts:4" "$rules"
-          check_value "src/crapCalc.ts:2" "$crap"
-          check_value "src/evidence.ts:63" "$evidence"
-          check_value "src/complexity-providers/csharpDescriptorProvider.ts:232" "$csharp"
+          check_value "src/rules.ts rulesProvenance" "$rules"
+          check_value "src/crapCalc.ts crapCalcProvenance" "$crap"
+          check_value "src/evidence.ts evidenceProvenance" "$evidence"
+          check_value "src/complexity-providers/csharpDescriptorProvider.ts FALLBACK_TOOL_VERSION" "$csharp"
 
           if [ "$mismatch" -eq 1 ]; then
             echo "::error::version-guard: package.json, CHANGELOG.md, and provenance consts disagree"

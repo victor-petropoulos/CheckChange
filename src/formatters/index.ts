@@ -50,7 +50,10 @@ export interface EvidenceOutputShape {
   schemaVersion: string;
   changedFunctions: ChangedFunctionShape[];
   ruleResults: RuleResultShape[];
-  diagnostics?: { functionCoverage?: FunctionCoverageDiagnosticEntry[] };
+  diagnostics?: {
+    functionCoverage?: FunctionCoverageDiagnosticEntry[];
+    parseFailures?: { file: string; language: string; provider: string; category: string; message: string }[];
+  };
 }
 
 export const FORMATS = ['github', 'junit', 'sarif'] as const;

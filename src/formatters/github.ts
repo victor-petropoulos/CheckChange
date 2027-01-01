@@ -30,5 +30,18 @@ export function formatGitHub(out: EvidenceOutputShape, opts: { cwd: string }): s
         : `::warning file=${r.file},line=${fn.lineStart},endLine=${fn.lineEnd},title=CRAP not evaluated:: ${r.method} CRAP n/a (coverage unavailable, cc ${r.cc})`
     )
     .join('\n');
-  return [annotations, prTable(out)].filter(Boolean).join('\n\n---\n\n');
+  /** E-05/F3: neutralize workflow-command metacharacters in interpolated fields. */
+  function escapeWorkflowField(s: string): string {
+    return s
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/%/g, '%25')
+      .replace(/:/g, '%3A')
+      .replace(/,/g, '%2C');
+  }
+  const parseAnnotations = (out.diagnostics?.parseFailures ?? [])
+    .map((pf) =>
+      `::warning title=parse-failed:: ${escapeWorkflowField(`${pf.file} failed to parse (${pf.category}): ${pf.message}`)}`
+    )
+    .join('\n');
+  return [parseAnnotations, annotations, prTable(out)].filter(Boolean).join('\n\n---\n\n');
 }

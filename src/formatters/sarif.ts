@@ -37,6 +37,12 @@ export function formatSARIF(out: EvidenceOutputShape, opts: { cwd: string }): st
     }));
   // FN/FNDA: informational note results when diagnostics carry function coverage.
   const coverageEntries = out.diagnostics?.functionCoverage ?? [];
+  const parseFailureResults = (out.diagnostics?.parseFailures ?? []).map((pf) => ({
+    ruleId: 'changed-file-parse-failed',
+    level: 'warning',
+    locations: [{ physicalLocation: { artifactLocation: { uri: pf.file } } }],
+    message: { text: `${pf.file} failed to parse (${pf.category}): ${pf.message.replace(/[\r\n]+/g, ' ')}` },
+  }));
   const results = [
     ...warnResults,
     ...notEvaluatedResults,
@@ -53,11 +59,13 @@ export function formatSARIF(out: EvidenceOutputShape, opts: { cwd: string }): st
       ],
       message: { text: `${entry.method} FN hits ${entry.hits}` },
     })),
+    ...parseFailureResults,
   ];
-  const rules =
-    coverageEntries.length > 0
-      ? [{ id: 'changed-function-high-crap' }, { id: 'function-hit-coverage' }]
-      : [{ id: 'changed-function-high-crap' }];
+  const rules = [
+    { id: 'changed-function-high-crap' },
+    ...(coverageEntries.length > 0 ? [{ id: 'function-hit-coverage' }] : []),
+    ...(parseFailureResults.length > 0 ? [{ id: 'changed-file-parse-failed' }] : []),
+  ];
   return JSON.stringify(
     {
       // SARIF 2.1.0 top-level schema key is `$schema`; the schemastore schema

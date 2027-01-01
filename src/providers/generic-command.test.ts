@@ -79,7 +79,7 @@ describe('createGenericCommandProvider', () => {
     expect(args).toEqual(['/my/cwd', 'complexity-out.json', '.tl']);
     expect(options.cwd).toBe('/work');
     expect(options.env).toHaveProperty('PATH');
-    expect(Object.keys(options.env!)).toEqual(['PATH']);
+    expect(Object.keys(options.env!)).toEqual(['PATH', 'GIT_CONFIG_NOSYSTEM', 'GIT_ATTR_NOSYSTEM']);
   });
 
   it('rejects argv that is not an exact allowlist tuple', () => {

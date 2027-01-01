@@ -2,6 +2,7 @@ import { findAllTypeScriptFilesUnderSourceRoots, parseFileMethods } from '@barne
 import { relative, resolve } from 'node:path';
 import { execSync } from 'node:child_process';
 import type { TraceRun } from './execute.js';
+import { type ParseFailure, sanitizeParseMessage, classifyParseError, languageForExtension } from './parse-failures.js';
 
 // Provenance for the complexity lineage stage: native analyzer from the core package.
 // RETAINED as a plain const, not folded into the factory below: cache.ts:366 reads
@@ -106,6 +107,7 @@ export async function collectComplexity(
   cwd: string,
   trace?: TraceRun,
   changedFiles?: ReadonlySet<string>,
+  parseFailures?: ParseFailure[],
 ): Promise<ComplexityInfo[]> {
   // Find all TypeScript files under the source roots
   const sourceRootFiles = await findAllTypeScriptFilesUnderSourceRoots(cwd);
@@ -143,9 +145,22 @@ export async function collectComplexity(
         });
       }
     } catch (error) {
-      // If parsing fails for a single file (e.g., stray temp malformed JS), skip file rather than failing entire collection.
-      // With a TraceRun the warning buffers there; without one the CLI console behavior is preserved.
-      const message = `Warning: failed to parse ${filePath}, skipping: ${error instanceof Error ? error.message : String(error)}`;
+      // WP2.1 (CC-EVID-02): the skip stays, but it is no longer silent — record a
+      // structured failure so evidence.ts can mark the run INCOMPLETE instead of
+      // reporting a vacuous PASS over the omitted file. Trace/console behavior is preserved.
+      // S1: warning channel uses the repo-relative path + sanitized message, never
+      // the absolute filePath or raw parser output.
+      const safeMessage = sanitizeParseMessage(error instanceof Error ? error.message : String(error), resolve(cwd));
+      const message = `Warning: failed to parse ${rel}, skipping: ${safeMessage}`;
+      if (parseFailures) {
+        parseFailures.push({
+          file: rel,
+          language: languageForExtension(rel),
+          provider: complexityProvenance.tool,
+          category: classifyParseError(error, resolve(cwd)),
+          message: safeMessage,
+        });
+      }
       if (trace) {
         trace.recordWarning('complexity', message);
       } else {

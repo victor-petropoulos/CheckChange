@@ -99,7 +99,7 @@ A `PASS` means the available evidence satisfied the applicable deterministic rul
 
 A `WARN` means the evidence crossed a condition worth investigating.
 
-An `INCOMPLETE` or `NOT_EVALUATED` result means CheckChange could not establish everything needed for a meaningful evaluation.
+An `INCOMPLETE` or `NOT_EVALUATED` result means CheckChange could not establish everything needed for a meaningful evaluation. A changed source file that fails to parse is one such case: the run reports `INCOMPLETE` with `gateReason: parse-failures` and lists each failure in diagnostics.
 
 Those are evidence states, not judgments about whether the software is ultimately good or bad.
 
