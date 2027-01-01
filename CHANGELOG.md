@@ -16,8 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cache hits now preserve per-function coverage diagnostics, and corrupted or truncated cache entries trigger a safe recompute instead of a fabricated result.
 
 ### Changed
-- Cached and uncached runs are now semantically identical: the same gate verdict, completeness, changed-function list, rule results, provenance, and diagnostics either way. Cache warnings remain the only output that differs, and only under `--verbose`.
-- Coverage artifacts from multiple runners merge by full statement spans with a deterministic provenance fingerprint, so merged results are stable across runs.
+- Cached and uncached runs are now semantically identical: the same gate verdict, completeness, changed-function list, rule results, evidence lineage, and diagnostics either way. Cache warnings remain the only output that differs, and only under `--verbose`.
+- Coverage artifacts from multiple runners merge by full statement spans with a deterministic content fingerprint, so merged results are stable across runs.
 
 ## [0.8.0] - 2026-12-28
 
